@@ -233,12 +233,19 @@
       <h3 style="display:flex;justify-content:space-between;align-items:center">주문
         <span class="seg" id="modeBtns"><button data-m="spot" class="on">현물</button><button data-m="fut">선물</button></span></h3>
       <div class="orow">
-        <span class="seg" id="otBtns"><button data-o="market" class="on">시장가</button><button data-o="limit">지정가</button></span>
+        <span class="seg" id="otBtns"><button data-o="market" class="on">시장가</button><button data-o="limit">지정가</button><button data-o="stop">조건부</button></span>
         수수료 <input id="fee" type="number" step="0.01" value="0.1" style="width:56px">%
       </div>
       <div class="orow" id="limitRow" style="display:none">
         지정가 <input id="limitPx" class="wide" type="number" step="any" inputmode="decimal">
         <button id="limitNow">현재가</button>
+      </div>
+      <div class="orow" id="stopRow" style="display:none;flex-wrap:wrap">
+        <span class="seg" id="sdBtns"><button data-d="auto" class="on">자동</button><button data-d="up">↑ 상승돌파</button><button data-d="down">↓ 하락돌파</button></span>
+        감시가 <input id="stopTrig" class="wide" type="number" step="any" inputmode="decimal">
+        <button id="stopNow">현재가</button>
+        주문가 <input id="stopPx" class="wide" type="number" step="any" inputmode="decimal" placeholder="비우면 시장가">
+        <span id="stopInfo" class="muted" style="flex-basis:100%;font-size:12px"></span>
       </div>
       <div id="futOpts" style="display:none;margin-bottom:8px;font-size:12px">
         레버리지 <select id="lev">
@@ -628,7 +635,7 @@ const MK = {
   closeShort: { position: 'belowBar', color: '#4aa3ff', shape: 'circle',    text: '숏청산' },
   liq:        { position: 'aboveBar', color: '#f5c542', shape: 'square',    text: '강제청산' },
 };
-const AUTO_MK = { sl: '손절', tp: '익절', limit: '지정' };
+const AUTO_MK = { sl: '손절', tp: '익절', limit: '지정', stop: '조건' };
 function setMarkers() {
   const ms = trades.map(t => {
     const m = { time: C[t.i].time, ...MK[t.type] };
@@ -652,7 +659,10 @@ function updatePosLines() {
     if (acct.stops.sl) add(acct.stops.sl, '#ef5350', '손절', 1);
     if (acct.stops.tp) add(acct.stops.tp, '#26a69a', '익절', 1);
   }
-  orders.forEach(o => add(o.px, '#cfd3dc', `${KIND[o.kind]} 대기`, 3));
+  orders.forEach(o => {
+    if (o.stop && !o.armed) add(o.trig, '#c792ea', `${KIND[o.kind]} 감시`, 1);
+    if (o.px && (!o.stop || o.px !== o.trig || o.armed)) add(o.px, '#cfd3dc', `${KIND[o.kind]} ${o.stop && !o.armed ? '조건' : '대기'}`, 3);
+  });
 }
 const tIndex = new Map();
 function legend(i) {
@@ -850,23 +860,103 @@ function placeLimit(kind, risk = null) {
   updateUI();
   toast(`지정가 ${KIND[kind]} 주문 접수 @ ${fmtPx(px)} (${risk ? `리스크 ${risk.pct}%` : Math.round(ratio * 100) + '%'}) — 가격이 닿으면 체결됩니다.`);
 }
+// ── 조건부 주문: 감시가에 닿으면 시장가로, 또는 주문가에 지정가로 주문 ──
+const isBuyKind = k => k === 'buy' || k === 'long';
+// 돌파 방향: auto = 감시가가 현재가 위면 상승돌파, 아래면 하락돌파 / up·down = 직접 지정
+let stopDir = 'auto';
+const DIR_TXT = { 1: '상승돌파', '-1': '하락돌파' };
+// 방향과 '준비' 여부 계산 — 직접 지정했는데 가격이 이미 감시가 너머에 있으면, 먼저 반대편으로 갔다가 다시 넘어와야 발동
+function stopPlan(trig) {
+  const close = C[cur].close, eps = Math.pow(10, -PD) / 2;
+  if (stopDir === 'auto') {
+    if (Math.abs(trig - close) < eps) return null;
+    return { dir: trig > close ? 1 : -1, ready: true };
+  }
+  const dir = stopDir === 'up' ? 1 : -1;
+  return { dir, ready: dir > 0 ? close < trig - eps : close > trig + eps };
+}
+function stopInfoText() {
+  const trig = parseFloat($('stopTrig').value), px = parseFloat($('stopPx').value);
+  if (!(trig > 0) || !C[cur]) return '감시가를 가격이 돌파하면 주문이 나갑니다. 주문가를 비우면 시장가로 체결됩니다.';
+  const p = stopPlan(trig);
+  if (!p) return '감시가가 현재가와 같습니다. 다른 가격을 넣거나 상승돌파·하락돌파를 직접 고르세요.';
+  const tail = `→ ${px > 0 ? `${fmtPx(px)}에 지정가 주문` : '시장가 주문'} (현재가 대비 ${fmtP((trig / C[cur].close - 1) * 100)})`;
+  if (!p.ready) return `현재가가 이미 ${fmtPx(trig)} ${p.dir > 0 ? '위' : '아래'}에 있어, 먼저 ${p.dir > 0 ? '아래로 내려갔다가 다시 위로 상승돌파' : '위로 올라갔다가 다시 아래로 하락돌파'}하면 ${tail}`;
+  return `가격이 ${fmtPx(trig)}을(를) ${p.dir > 0 ? '아래→위로 상승돌파' : '위→아래로 하락돌파'}하면 ${tail}`;
+}
+function setStopDir(d) {
+  stopDir = d;
+  document.querySelectorAll('#sdBtns button').forEach(b => b.classList.toggle('on', b.dataset.d === d));
+  $('stopInfo').textContent = stopInfoText();
+}
+function placeStop(kind, risk = null) {
+  const trig = parseFloat($('stopTrig').value), pv = parseFloat($('stopPx').value);
+  if (!(trig > 0)) return toast('감시가를 입력하세요.');
+  const p = stopPlan(trig);
+  if (!p) return toast('감시가가 현재가와 같습니다. 다른 가격을 넣거나 상승돌파·하락돌파를 직접 고르세요.');
+  if (orders.length >= 6) return toast('대기 주문은 최대 6개까지입니다.');
+  const o = { id: oid++, kind, stop: true, trig, dir: p.dir, ready: p.ready, px: pv > 0 ? pv : null, armed: false, r: ratio, lev: +$('lev').value, at: cur };
+  if (risk) o.risk = risk;
+  if (isEntryOrder(kind)) o.note = takeNote();
+  orders.push(o);
+  updateUI();
+  toast(`조건부 ${KIND[kind]} 접수 — ${fmtPx(trig)} ${DIR_TXT[o.dir]} 시 ${o.px ? fmtPx(o.px) + ' 지정가' : '시장가'} (${risk ? `리스크 ${risk.pct}%` : Math.round(ratio * 100) + '%'})${o.ready ? '' : ' · 먼저 반대편으로 넘어가야 활성화'}`);
+}
+function stopDesc(o) {
+  const head = `조건부 ${KIND[o.kind]}`;
+  const tail = o.px ? `<b>${fmtPx(o.px)}</b> 지정가` : '시장가';
+  if (o.armed) return `🎯 ${head} · 발동됨 → ${tail} 대기`;
+  const wait = o.ready === false ? ` <span class="muted">(${o.dir > 0 ? '아래로' : '위로'} 넘어간 뒤 활성화)</span>` : '';
+  return `🎯 ${head} · <b>${fmtPx(o.trig)}</b> ${o.dir > 0 ? '↑' : '↓'}${DIR_TXT[o.dir]} 시 ${tail}${wait}`;
+}
+function execOrder(o, fill, auto) {
+  let r = o.r;
+  // 리스크 기준 주문: 체결되는 시점의 자산·가용 현금으로 수량을 다시 계산
+  if (o.risk && isEntryOrder(o.kind)) r = riskSize(o.risk.sl, o.lev, o.risk.pct).r;
+  pendingNote = o.note ? { ...o.note, risk: o.risk || null } : (o.risk ? { tags: [], memo: '', risk: o.risk } : null);
+  const ok = o.kind === 'buy' ? buy(fill, r, auto)
+    : o.kind === 'sell' ? sell(fill, r, auto)
+    : openPos(o.kind === 'long' ? 1 : -1, fill, r, o.lev, auto);
+  pendingNote = null;
+  if (!ok) toast(`${o.stop ? '조건부' : '지정가'} ${KIND[o.kind]} 주문이 체결 조건을 충족하지 못해 취소됐습니다.`);
+  return ok;
+}
 function checkOrders() {
   if (!orders.length) return false;
   const c = C[cur], left = []; let filled = 0;
   for (const o of orders) {
-    const isBuy = o.kind === 'buy' || o.kind === 'long';
+    const isBuy = isBuyKind(o.kind);
+    if (o.stop && !o.armed) {
+      let f, wick = false;
+      if (o.ready === false) {
+        // 아직 감시가 너머에 있음 — 반대편으로 넘어가면 활성화
+        if (!(o.dir > 0 ? c.low < o.trig : c.high > o.trig)) { left.push(o); continue; }
+        o.ready = true;
+        // 같은 봉 안에서 넘어갔다가 다시 돌파한 채 마감했으면(꼬리) 종가로 돌파 확인
+        if (!(o.dir > 0 ? c.close >= o.trig : c.close <= o.trig)) { toast(`🎯 조건부 ${KIND[o.kind]} 활성화 — 이제 ${fmtPx(o.trig)} ${DIR_TXT[o.dir]}를 기다립니다.`); left.push(o); continue; }
+        f = c.close; wick = true;
+      } else {
+        if (!(o.dir > 0 ? c.high >= o.trig : c.low <= o.trig)) { left.push(o); continue; }
+        // 감시가 발동 — 갭으로 넘어서 열리면 시가 기준
+        f = o.dir > 0 ? Math.max(c.open, o.trig) : Math.min(c.open, o.trig);
+      }
+      if (!o.px || (isBuy ? f <= o.px : f >= o.px)) {
+        if (execOrder(o, f, 'stop')) filled++;
+        continue;
+      }
+      // 주문가가 감시가 너머에 있으면(가격이 감시가를 지나 계속 가야 닿는 위치) 같은 봉 안에서도 체결 가능
+      const beyond = o.dir > 0 ? o.px > o.trig : o.px < o.trig;
+      const reach = isBuy ? c.low <= o.px : c.high >= o.px;
+      if (beyond && reach && !wick) { if (execOrder(o, o.px, 'stop')) filled++; continue; }
+      o.armed = true; o.armedAt = cur;
+      toast(`🎯 조건부 ${KIND[o.kind]} 발동 — ${fmtPx(o.px)} 지정가 주문 대기`);
+      left.push(o); continue;
+    }
+    if (o.stop && o.armedAt === cur) { left.push(o); continue; }
     if (!(isBuy ? c.low <= o.px : c.high >= o.px)) { left.push(o); continue; }
     // 시가가 이미 지정가보다 유리하게 열리면 시가에 체결
     const fill = isBuy ? Math.min(c.open, o.px) : Math.max(c.open, o.px);
-    let r = o.r;
-    // 리스크 기준 주문: 체결되는 시점의 자산·가용 현금으로 수량을 다시 계산
-    if (o.risk && isEntryOrder(o.kind)) r = riskSize(o.risk.sl, o.lev, o.risk.pct).r;
-    pendingNote = o.note ? { ...o.note, risk: o.risk || null } : (o.risk ? { tags: [], memo: '', risk: o.risk } : null);
-    const ok = o.kind === 'buy' ? buy(fill, r, 'limit')
-      : o.kind === 'sell' ? sell(fill, r, 'limit')
-      : openPos(o.kind === 'long' ? 1 : -1, fill, r, o.lev, 'limit');
-    pendingNote = null;
-    if (ok) filled++; else toast(`지정가 ${KIND[o.kind]} 주문이 체결 조건을 충족하지 못해 취소됐습니다.`);
+    if (execOrder(o, fill, o.stop ? 'stop' : 'limit')) filled++;
   }
   orders = left;
   return filled > 0;
@@ -894,6 +984,7 @@ function act(kind) {
     r = riskSize(sl, +$('lev').value).r;
   }
   if (orderType === 'limit') return placeLimit(kind, risk);
+  if (orderType === 'stop') return placeStop(kind, risk);
   if (isEntryOrder(kind)) pendingNote = { ...takeNote(), risk };
   if (kind === 'buy') buy(C[cur].close, r); else if (kind === 'sell') sell(); else openPos(kind === 'long' ? 1 : -1, C[cur].close, r);
   pendingNote = null;
@@ -921,7 +1012,7 @@ function record(type, price, qty, amount, result, lev = null, auto = null) {
   t.eval = evaluate(t);
   trades.push(t);
   setMarkers(); updateUI();
-  const pre = auto === 'sl' ? '🛑 손절 주문 ' : auto === 'tp' ? '🎯 익절 주문 ' : auto === 'limit' ? '⏳ 지정가 ' : '';
+  const pre = auto === 'sl' ? '🛑 손절 주문 ' : auto === 'tp' ? '🎯 익절 주문 ' : auto === 'limit' ? '⏳ 지정가 ' : auto === 'stop' ? '🎯 조건부 ' : '';
   toast(`${pre}${ACT[type]} 체결 @ ${fmtPx(price)} — ${t.eval.label}`);
 }
 
@@ -984,11 +1075,13 @@ function evaluate(t) {
     if (t.tags && t.tags.includes('감') && t.tags.length === 1) add(0, `근거를 '감'으로만 기록했습니다. 감이 맞는지는 '내 기록'의 근거별 성적에서 확인해 보세요.`);
     else if (!t.tags || !t.tags.length) add(0, `진입 근거 태그를 고르지 않았습니다. 근거를 남기면 어떤 자리에서 잘 맞는지 기록에서 볼 수 있습니다.`);
     if (t.auto === 'limit') add(0, `지정가 주문 체결 — 원하는 가격을 기다린 진입입니다.`);
+    else if (t.auto === 'stop') add(0, `조건부 주문 체결 — 미리 정한 가격 조건이 충족돼 들어간 진입입니다.`);
   } else {
     // 청산(매도·롱청산·숏청산): 포지션 방향 기준으로 '나가기 좋은 자리'인지 평가
     if (t.auto === 'sl') add(1, `미리 정한 손절가에서 자동 정리 — 계획대로 손실을 끊었습니다.`);
     else if (t.auto === 'tp') add(1, `미리 정한 익절가에서 자동 정리 — 계획대로 수익을 확정했습니다.`);
     else if (t.auto === 'limit') add(0, `지정가 주문으로 정리했습니다.`);
+    else if (t.auto === 'stop') add(0, `조건부 주문으로 정리했습니다.`);
     if (rr > 70) add(2, L ? `RSI ${R} — 과매수 구간 ${act}. 좋은 차익실현 자리입니다.` : `RSI ${R} — 과매도 구간 숏 청산. 좋은 익절 자리입니다.`);
     else if (rr > 60) add(1, L ? `RSI ${R} — 높은 편이라 ${act}하기 괜찮은 자리입니다.` : `RSI ${R} — 낮은 편이라 숏을 정리하기 괜찮은 자리입니다.`);
     else if (rr < 30) add(-2, L ? `RSI ${R} — 과매도 구간 ${act}. 바닥 근처 패닉셀일 가능성이 있습니다.` : `RSI ${R} — 과매수 구간 숏 청산. 급등에 쫓겨 고점에서 되산 것일 수 있습니다.`);
@@ -1148,23 +1241,24 @@ function renderPending() {
   let h = '';
   const s = acct.stops;
   if (s && posBase()) h += `<div class="po"><span>${s.sl ? `🛑 손절 <b>${fmtPx(s.sl)}</b> (-${s.slPct}%)` : ''} ${s.tp ? `🎯 익절 <b>${fmtPx(s.tp)}</b> (+${s.tpPct}%)` : ''}</span><button data-x="stops">해제</button></div>`;
-  orders.forEach(o => h += `<div class="po"><span>⏳ 지정가 ${KIND[o.kind]} <b>${fmtPx(o.px)}</b> · ${Math.round(o.r * 100)}%${o.kind === 'long' || o.kind === 'short' ? ` · ${o.lev}x` : ''}</span><button data-x="${o.id}">취소</button></div>`);
+  orders.forEach(o => h += `<div class="po"><span>${o.stop ? stopDesc(o) : `⏳ 지정가 ${KIND[o.kind]} <b>${fmtPx(o.px)}</b>`} · ${Math.round(o.r * 100)}%${o.kind === 'long' || o.kind === 'short' ? ` · ${o.lev}x` : ''}</span><button data-x="${o.id}">취소</button></div>`);
   alerts.forEach(a => h += `<div class="po"><span>🔔 가격 알림 <b>${fmtPx(a.px)}</b> <span class="muted">(${a.px >= C[cur].close ? '위' : '아래'} ${fmtP((a.px / C[cur].close - 1) * 100)})</span></span><button data-a="${a.id}">취소</button></div>`);
   $('pending').innerHTML = h;
+  if (orderType === 'stop') $('stopInfo').textContent = stopInfoText();
 }
 $('pending').onclick = e => {
   const ds = e.target.dataset || {};
   if (ds.a) { const a = alerts.find(x => String(x.id) === ds.a); if (a) removeAlert(a); toast('가격 알림을 취소했습니다.'); return updateUI(); }
   const x = ds.x; if (!x) return;
   if (x === 'stops') { acct.stops = null; toast('손절·익절 예약을 해제했습니다.'); }
-  else { orders = orders.filter(o => String(o.id) !== x); toast('지정가 주문을 취소했습니다.'); }
+  else { orders = orders.filter(o => String(o.id) !== x); toast('대기 주문을 취소했습니다.'); }
   updateUI();
 };
 function equity() {
   const price = C[cur].close, p = acct.pos;
   return acct.cash + acct.btc * price + (p ? p.margin + p.side * (price - p.entry) * p.qty : 0);
 }
-const AUTO_TXT = { sl: '손절 주문', tp: '익절 주문', limit: '지정가' };
+const AUTO_TXT = { sl: '손절 주문', tp: '익절 주문', limit: '지정가', stop: '조건부' };
 function renderTrades() {
   if (!trades.length) { $('trades').innerHTML = '<span class="muted">아직 매매가 없습니다. 차트를 보고 매수/매도해 보세요.</span>'; return; }
   $('trades').innerHTML = trades.slice().reverse().map((t, k) => {
@@ -1595,7 +1689,7 @@ function saveNow() {
   if (!acct || !C[cur] || !C[startIdx]) return;
   store.set(K_STATE, { v: 1, coin, tf, mode, blind, PF, startTime: C[startIdx].time, curTime: C[cur].time,
     acct, trades: trades.map(t => ({ ...t, i: undefined, t: C[t.i].time })), orders, oid, gameId, gameRecorded,
-    fee: $('fee').value, lev: $('lev').value, sl: $('slPct').value, tp: $('tpPct').value, ratio, orderType,
+    fee: $('fee').value, lev: $('lev').value, sl: $('slPct').value, tp: $('tpPct').value, ratio, orderType, stopDir,
     lines: userLines.map(l => ({ kind: l.kind, p1: l.p1, t1: l.t1, p2: l.p2, t2: l.t2 })), tags: [...selTags], memo: $('memo').value,
     alerts: alerts.map(a => a.px) });
 }
@@ -1614,7 +1708,7 @@ function restoreGame(s) {
   if (s.fee != null) $('fee').value = s.fee;
   if (s.lev) $('lev').value = s.lev;
   $('slPct').value = s.sl || ''; $('tpPct').value = s.tp || '';
-  setRatio(s.ratio || 1); setOrderType(s.orderType || 'market');
+  setRatio(s.ratio || 1); setStopDir(['up', 'down'].includes(s.stopDir) ? s.stopDir : 'auto'); setOrderType(s.orderType || 'market');
   $('startDate').value = fmtReal(C[startIdx].time).slice(0, 10);
   selTags = new Set((s.tags || []).filter(g => TAGS.includes(g))); $('memo').value = s.memo || ''; renderTagBtns();
   setTitle(); setStatus();
@@ -1691,18 +1785,23 @@ function setOrderType(o) {
   orderType = o;
   document.querySelectorAll('#otBtns button').forEach(b => b.classList.toggle('on', b.dataset.o === o));
   $('limitRow').style.display = o === 'limit' ? 'flex' : 'none';
+  $('stopRow').style.display = o === 'stop' ? 'flex' : 'none';
   if (o === 'limit' && C[cur] && !$('limitPx').value) $('limitPx').value = C[cur].close.toFixed(PD);
+  if (o === 'stop') $('stopInfo').textContent = stopInfoText();
   updateBtnLabels();
 }
 document.querySelectorAll('#otBtns button').forEach(b => b.onclick = () => setOrderType(b.dataset.o));
 $('limitNow').onclick = () => { if (C[cur]) $('limitPx').value = C[cur].close.toFixed(PD); };
+$('stopNow').onclick = () => { if (C[cur]) { $('stopTrig').value = C[cur].close.toFixed(PD); $('stopInfo').textContent = stopInfoText(); } };
+document.querySelectorAll('#sdBtns button').forEach(b => b.onclick = () => setStopDir(b.dataset.d));
+$('stopTrig').oninput = $('stopPx').oninput = () => { $('stopInfo').textContent = stopInfoText(); };
 $('btnStops').onclick = () => {
   if (!acct || !posBase()) return toast('보유 중인 포지션이 없습니다. 손절·익절 %는 다음 진입 때 자동으로 적용됩니다.');
   setStops('apply'); updateUI();
   toast(acct.stops ? '보유분에 손절·익절을 적용했습니다.' : '손절·익절 예약을 해제했습니다.');
 };
 function updateBtnLabels() {
-  const p = orderType === 'limit' ? '지정 ' : '', fut = mode === 'fut';
+  const p = orderType === 'limit' ? '지정 ' : orderType === 'stop' ? '조건 ' : '', fut = mode === 'fut';
   $('btnBuy').textContent = `${p}매수 (B)`; $('btnSell').textContent = `${p}매도 (S)`;
   $('btnLong').textContent = `${p}롱 (B)`; $('btnShort').textContent = `${p}숏 (S)`;
   $('mBuy').textContent = p + (fut ? '롱' : '매수'); $('mSell').textContent = p + (fut ? '숏' : '매도');
@@ -1750,7 +1849,7 @@ function setMode(m) {
   $('orderHint').innerHTML = (fut
     ? '진입: 가용 증거금의 선택 비율 × 레버리지 / 반대 방향 버튼 또는 청산(X): 보유 포지션의 선택 비율만큼 정리 · 캔들 고가/저가가 청산가에 닿으면 강제 청산 · 단축키 B 롱, S 숏, X 청산'
     : '매수: 보유 현금의 선택 비율 / 매도: 보유 코인의 선택 비율 · 단축키 B, S, →, Space, A')
-    + '<br>손절·익절: 진입가(평단) 기준 %. 칸을 채우고 진입하면 자동으로 걸리고, 가격이 닿는 봉에서 전량 정리됩니다. · 지정가: 다음 봉부터 가격이 닿으면 체결됩니다.';
+    + '<br>손절·익절: 진입가(평단) 기준 %. 칸을 채우고 진입하면 자동으로 걸리고, 가격이 닿는 봉에서 전량 정리됩니다. · 지정가: 다음 봉부터 가격이 닿으면 체결됩니다. · 조건부: 감시가를 돌파하면 주문가에 지정가로(비우면 시장가) 주문합니다. 자동은 현재가 기준으로 방향을 정하고, 상승돌파·하락돌파를 직접 고르면 가격이 이미 너머에 있을 때 반대편으로 갔다가 다시 넘어와야 발동합니다.';
   updateBtnLabels();
   setTitle();
 }
