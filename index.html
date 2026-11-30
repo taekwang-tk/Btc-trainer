@@ -381,6 +381,14 @@ const cache = {};
 const INITIAL = 10000;         // 시작 자본 (USDT)
 const HISTORY = 150;           // 시작 시점 이전에 보여줄 최소 봉 수
 let R0 = 0;                     // 차트에 그린 첫 봉의 인덱스 (차트 논리 좌표 = 인덱스 - R0)
+// 봉 마감 시각, 그리고 시각 t 직전에 시작한 마지막 봉(= t에 마감되거나 t를 포함하는 봉)의 인덱스
+const closeT = i => C[i].time + TF.sec;
+function idxBefore(t) {
+  let lo = 0, hi = RAW.length - 1, r = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (RAW[m].time < t) { r = m; lo = m + 1; } else hi = m - 1; }
+  return r;
+}
+const tTime = t => t.ts != null ? t.ts : C[t.i].time;   // 매매를 체결한 봉의 시작 시각 (표시용)
 
 let RAW = [];                  // 거래소에서 받은 원본 캔들
 let C = [];                    // 화면·계산에 쓰는 캔들 (블라인드 모드면 가격을 배율로 바꾼 것)
@@ -700,7 +708,7 @@ const MK = {
 };
 const AUTO_MK = { sl: '손절', tp: '익절', limit: '지정', stop: '조건', trail: '추적', tp1: '1차익절', be: '본절' };
 function setMarkers() {
-  const ms = trades.map(t => {
+  const ms = trades.filter(t => !t.hide).map(t => {
     const m = { time: C[t.i].time, ...MK[t.type] };
     if (t.auto) m.text = `${m.text}·${AUTO_MK[t.auto]}`;
     return m;
@@ -771,7 +779,7 @@ function newGame(idx) {
   else if (C !== RAW) { PF = 1; buildC(); }
   nextPF = null;
   applyPrecision();
-  acct = { cash: INITIAL, btc: 0, cost: 0, pos: null, stops: null, ptags: [], funding: 0, openT: null, vault: 0, vlog: [], curve: [[C[cur].time, INITIAL]] };
+  acct = { cash: INITIAL, btc: 0, cost: 0, pos: null, stops: null, ptags: [], funding: 0, openT: null, vault: 0, vlog: [], curve: [[closeT(cur), INITIAL]], p0: C[cur].close };
   trades = []; orders = []; gameId = Date.now(); gameRecorded = false; reviewMarks = [];
   clearLines(); clearAlerts();
   $('lev').disabled = false;
@@ -878,10 +886,10 @@ function checkLiq() {
   const lp = liqPrice(p), c = C[cur];
   if (!((p.side > 0 && c.low <= lp) || (p.side < 0 && c.high >= lp))) return false;
   acct.pos = null; acct.stops = null;
-  const t = { type: 'liq', i: cur, price: lp, qty: p.qty, amount: 0, lev: p.lev, side: p.side, ptags: (acct.ptags || []).slice(), openT: acct.openT,
+  const t = { type: 'liq', i: cur, ts: C[cur].time, x: closeT(cur), openX: acct.openX, price: lp, qty: p.qty, amount: 0, lev: p.lev, side: p.side, ptags: (acct.ptags || []).slice(), openT: acct.openT,
     result: { pnl: -p.margin, pct: -100, move: p.side * (lp / p.entry - 1) * 100, entry: p.entry } };
   if (acct.rSl) t.R = +((-100 / p.lev) / acct.rSl).toFixed(2);
-  acct.ptags = []; acct.openT = null; acct.rSl = null;
+  acct.ptags = []; acct.openT = acct.openX = null; acct.rSl = null;
   t.eval = { score: -3, label: '강제 청산', g: 'g-bad', pts: [
     { s: -3, txt: `${p.side > 0 ? '롱' : '숏'} ${p.lev}배 포지션이 청산가 ${fmtPx(lp)}에 닿아 강제 청산됐습니다. 증거금 ${fmtN(p.margin)} USDT 전액 손실.` },
     { s: 0, txt: `진입가 대비 ${fmtP(t.result.move)} 움직임만으로 청산됐습니다. 레버리지를 낮추거나, 청산가 전에 손절하는 규칙을 정하세요.` }] };
@@ -1110,20 +1118,21 @@ function takeNote() {
   return n;
 }
 function record(type, price, qty, amount, result, lev = null, auto = null) {
-  const t = { type, i: cur, price, qty, amount, result, lev, auto };
+  // ts = 체결 봉 시작 시각, x = 체결 봉 마감 시각 (봉 주기를 바꿔도 이 시각으로 위치를 다시 찾음)
+  const t = { type, i: cur, ts: C[cur].time, x: closeT(cur), price, qty, amount, result, lev, auto };
   if (isEntryType(type) && acct.stops) t.stop = { sl: acct.stops.sl, tp: acct.stops.tp, slPct: acct.stops.slPct, tpPct: acct.stops.tpPct, trail: acct.stops.trail || null, tp1Pct: acct.stops.tp1Pct || null };
   if (isEntryType(type)) {
     const n = pendingNote || { tags: [], memo: '' };
     t.tags = n.tags || []; if (n.memo) t.memo = n.memo; if (n.risk) t.risk = n.risk;
     acct.ptags = [...new Set([...(acct.ptags || []), ...t.tags])];
-    if (acct.openT == null) acct.openT = C[cur].time;   // 이 포지션을 처음 연 봉 시각 (복기용)
+    if (acct.openT == null) { acct.openT = C[cur].time; acct.openX = closeT(cur); }   // 이 포지션을 처음 연 봉 시각·마감 시각 (보유 기간·복기용)
   } else {
     // 청산 결과는 이 포지션을 만든 진입들의 근거 태그에 연결 (근거별 승률 계산용)
     t.ptags = (acct.ptags || []).slice();
-    t.openT = acct.openT;
+    t.openT = acct.openT; t.openX = acct.openX;
     // R 배수: 이번 청산 손익률(가격 기준, 수수료 포함) ÷ 처음 정한 손절 거리
     if (result && acct.rSl) t.R = +((lev ? result.pct / lev : result.pct) / acct.rSl).toFixed(2);
-    if (!posBase()) { acct.ptags = []; acct.openT = null; acct.rSl = null; }
+    if (!posBase()) { acct.ptags = []; acct.openT = acct.openX = null; acct.rSl = null; }
   }
   t.eval = evaluate(t);
   trades.push(t);
@@ -1269,7 +1278,7 @@ function hindsight(t) {
 function updateUI() {
   const price = C[cur].close;
   const teq = equity(), v = acct.vault || 0, eq = teq + v, ret = (eq / INITIAL - 1) * 100;
-  const bh = (price / C[startIdx].close - 1) * 100;
+  const bh = (price / (acct.p0 || C[startIdx].close) - 1) * 100;
   const row = (k, v) => `<span>${k}</span><span>${v}</span>`, pc = v => `<span class="${cls(v)}">${fmtP(v)}</span>`;
   $('totalRet').innerHTML = pc(ret);
   let h = row(blind ? '현재 시점' : '현재 시각(KST)', fmtT(C[cur].time)) + row('현재가', fmtPx(price)) + row('총 평가금액', fmtN(eq) + ' USDT' + (v ? ` <span class="muted">(거래 ${fmtN(teq)} + 적립 ${fmtN(v)})</span>` : ''));
@@ -1425,20 +1434,21 @@ function fmtDur(sec) {
 }
 const durTxt = sec => sec > 0 ? `${fmtDur(sec)} <span class="muted">(${Math.round(sec / TF.sec)}봉)</span>` : '<span class="muted">이번 봉 진입</span>';
 // 청산 기록의 보유 기간 (처음 진입한 봉 → 청산한 봉)
-const holdSec = t => (!isEntryType(t.type) && t.openT != null && C[t.i] && C[t.i].time >= t.openT) ? C[t.i].time - t.openT : null;
+const holdSec = t => isEntryType(t.type) ? null : (t.x != null && t.openX != null) ? Math.max(0, t.x - t.openX)
+  : (t.openT != null && C[t.i] && C[t.i].time >= t.openT) ? C[t.i].time - t.openT : null;
 // 지금 들고 있는 포지션의 보유 기간
-const curHold = () => (acct && acct.openT != null && posBase()) ? C[cur].time - acct.openT : null;
+const curHold = () => (acct && acct.openT != null && posBase()) ? (acct.openX != null ? Math.max(0, closeT(cur) - acct.openX) : C[cur].time - acct.openT) : null;
 // 전체 자산 = 거래 계좌 + 적립금 — 수익률은 이것 기준
 const totalEq = () => equity() + (acct.vault || 0);
 
 // ── 자산 곡선 · 최대 낙폭(MDD) ──
 // 봉마다 전체 자산(거래 계좌 + 적립금)을 기록
 function logEq() {
-  const cv = acct.curve || (acct.curve = []), t = C[cur].time, v = +totalEq().toFixed(2);
+  const cv = acct.curve || (acct.curve = []), t = closeT(cur), v = +totalEq().toFixed(2);
   if (cv.length && cv[cv.length - 1][0] === t) cv[cv.length - 1][1] = v; else cv.push([t, v]);
 }
 // 지금 시점(봉 중간 매매 반영)까지 포함한 곡선
-const curveNow = () => (acct.curve || []).filter(p => p[0] < C[cur].time).concat([[C[cur].time, totalEq()]]);
+const curveNow = () => (acct.curve || []).filter(p => p[0] < closeT(cur)).concat([[closeT(cur), totalEq()]]);
 // 최고점 대비 가장 크게 빠진 비율(%)과 그 구간
 function mddOf(cv) {
   let peak = -Infinity, pkT = null, r = { mdd: 0, peakT: null, troughT: null };
@@ -1453,7 +1463,7 @@ function mddOf(cv) {
 function curveSvg(cv) {
   if (cv.length < 2) return '';
   const step = Math.ceil(cv.length / 400), pts = cv.filter((p, i) => i % step === 0 || i === cv.length - 1);
-  const p0 = C[startIdx].close, bh = pts.map(([t]) => { const i = tIndex.get(t); return i != null && C[i] ? INITIAL * C[i].close / p0 : null; });
+  const p0 = acct.p0 || C[startIdx].close, bh = pts.map(([t]) => { const i = idxBefore(t); return i >= 0 && C[i] ? INITIAL * C[i].close / p0 : null; });
   const vals = pts.map(p => p[1]).concat(bh.filter(v => v != null), [INITIAL]);
   const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.08 || 1;
   const W = 620, H = 180, L = 52, R = 8, T = 10, B = 22, t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1;
@@ -1545,7 +1555,7 @@ function renderTrades() {
     const res = t.result ? ` · 실현손익 <b class="${cls(t.result.pct)}">${fmtP(t.result.pct)}</b>${t.lev ? ' ROE' : ''} (${fmtN(t.result.pnl)} USDT)${t.R != null ? ` · <b class="${cls(t.R)}">${t.R > 0 ? '+' : ''}${t.R.toFixed(1)}R</b>` : ''}` : '';
     const tagCls = { buy: 'buy', long: 'long', sell: 'sell', short: 'short', closeLong: 'close', closeShort: 'close', liq: 'liq' }[t.type];
     return `<div class="trade">
-      <div class="top"><span><span class="tag ${tagCls}">${ACT[t.type]}${t.lev ? ` ${t.lev}x` : ''}</span>${t.auto ? `<span class="auto">${AUTO_TXT[t.auto]}</span>` : ''} <span class="jump" data-j="${idx}" title="차트에서 이 시점 보기">${fmtT(C[t.i].time)}</span></span>
+      <div class="top"><span><span class="tag ${tagCls}">${ACT[t.type]}${t.lev ? ` ${t.lev}x` : ''}</span>${t.auto ? `<span class="auto">${AUTO_TXT[t.auto]}</span>` : ''} <span class="jump" data-j="${idx}" title="차트에서 이 시점 보기">${fmtT(tTime(t))}</span></span>
       <span class="grade ${e.g}">${e.label} (${e.score >= 0 ? '+' : ''}${e.score})</span></div>
       <div class="muted" style="font-size:12px">체결가 ${fmtPx(t.price)} · ${fmtQ(t.qty)} ${coin}${res}${holdSec(t) != null ? ` · 보유 ${fmtDur(holdSec(t))}` : ''}${t.risk ? ` · 리스크 ${t.risk.pct}%` : ''}</div>
       ${t.tags && t.tags.length ? `<div class="ttags">${t.tags.map(g => `<span class="ttag">#${g}</span>`).join('')}</div>` : ''}
@@ -1559,7 +1569,7 @@ function renderTrades() {
 // ───────────── 성적 계산 · 리포트 ─────────────
 function gameStats() {
   const price = C[cur].close, eq = totalEq(), ret = (eq / INITIAL - 1) * 100;
-  const bh = (price / C[startIdx].close - 1) * 100;
+  const bh = (price / (acct.p0 || C[startIdx].close) - 1) * 100;
   const sells = trades.filter(t => t.result), buys = trades.filter(t => isEntryType(t.type));
   const wins = sells.filter(t => t.result.pnl > 0), losses = sells.filter(t => t.result.pnl <= 0);
   const avgW = wins.length ? wins.reduce((a, t) => a + t.result.pct, 0) / wins.length : 0;
@@ -1673,7 +1683,7 @@ function attemptsHtml() {
   const pc = v => `<span class="${cls(v)}">${fmtP(v)}</span>`;
   return `<h3>🔁 같은 구간 지난 도전 (${A.length}번)</h3><div style="overflow-x:auto"><table class="htable"><thead><tr><th>도전</th><th>날짜</th><th>진행</th><th>수익률</th><th>MDD</th><th>단순보유</th><th>점수</th></tr></thead><tbody>${
     A.map((h, i) => { const d = new Date(h.at); return `<tr><td>${i + 1}번째</td><td>${d.getMonth() + 1}/${d.getDate()}</td><td>${h.bars}봉</td><td>${pc(h.ret)}</td><td>${pc(h.bh)}</td><td>${h.score >= 0 ? '+' : ''}${h.score.toFixed(1)}</td></tr>`; }).join('')
-  }<tr><td><b>이번</b></td><td>-</td><td>${cur - startIdx}봉</td><td>${pc(gameStats().ret)}</td><td>${pc((C[cur].close / C[startIdx].close - 1) * 100)}</td><td>${(() => { const v = gameStats().avgScore; return (v >= 0 ? '+' : '') + v.toFixed(1); })()}</td></tr></tbody></table></div>
+  }<tr><td><b>이번</b></td><td>-</td><td>${cur - startIdx}봉</td><td>${pc(gameStats().ret)}</td><td>${pc((C[cur].close / (acct.p0 || C[startIdx].close) - 1) * 100)}</td><td>${(() => { const v = gameStats().avgScore; return (v >= 0 ? '+' : '') + v.toFixed(1); })()}</td></tr></tbody></table></div>
   <p class="muted" style="font-size:12px">진행한 봉 수가 다르면 단순 보유 수익률도 달라집니다. 같은 지점까지 비교하려면 진행 봉 수를 맞춰 보세요.</p>`;
 }
 // 같은 구간 다시 도전: 이번 판을 기록에 저장하고, 같은 코인·봉·모드·시작 시점으로 새로 시작
@@ -1689,7 +1699,7 @@ async function retryGame(g) {
 // 포지션을 들고 있는 동안 가장 유리했던 가격(최대 수익)과 가장 불리했던 가격(최대 손실) — 가격 변동률 기준
 function excursion(t) {
   if (isEntryType(t.type) || !t.result || t.result.entry == null || t.openT == null) return null;
-  const o = tIndex.get(t.openT); if (o == null || o >= t.i) return null;
+  const o = t.openX != null ? idxBefore(t.openX) : tIndex.get(t.openT); if (o == null || o < 0 || o >= t.i) return null;
   const dir = t.type === 'closeShort' || (t.type === 'liq' && t.side < 0) ? -1 : 1, e = t.result.entry;
   let best = -Infinity, worst = Infinity, bi = o, wi = o;
   for (let k = o + 1; k <= t.i; k++) {
@@ -1720,7 +1730,7 @@ function showReview() {
         detail = `보유 중 최고 <span class="pos">${fmtP(x.mfe)}</span> · 최저 <span class="neg">${fmtP(x.mae)}</span> → 실제 <b class="${cls(x.real)}">${fmtP(x.real)}</b>${x.mfe >= 2 * TF.k && miss > 2 * TF.k ? ` <span style="color:var(--mid)">(놓친 폭 ${miss.toFixed(1)}%p)</span>` : ''}`;
       } else detail = t.result ? `실제 <b class="${cls(t.result.pct)}">${fmtP(t.result.pct)}</b>` : '';
     }
-    return `<tr class="click" data-j="${idx}"><td>${fmtT(C[t.i].time)}</td><td><span class="tag ${tagCls}">${ACT[t.type]}</span></td><td>${fmtPx(t.price)}</td><td class="${t.eval.g}">${t.eval.score >= 0 ? '+' : ''}${t.eval.score}</td><td style="text-align:left;white-space:normal">${detail}</td></tr>`;
+    return `<tr class="click" data-j="${idx}"><td>${fmtT(tTime(t))}</td><td><span class="tag ${tagCls}">${ACT[t.type]}</span></td><td>${fmtPx(t.price)}</td><td class="${t.eval.g}">${t.eval.score >= 0 ? '+' : ''}${t.eval.score}</td><td style="text-align:left;white-space:normal">${detail}</td></tr>`;
   }).join('');
   // 요약: 수익 구간을 얼마나 챙겼는지, 수익 중이던 포지션을 손실로 마감한 횟수
   const tips = [];
@@ -1754,7 +1764,7 @@ function jumpTo(idx) {
   main.timeScale().setVisibleLogicalRange({ from: from - R0, to: to - R0 });
   jumped = true;
   if (innerWidth <= 900) document.querySelector('.charts').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  toast(`🔍 ${fmtT(C[t.i].time)} ${ACT[t.type]} @ ${fmtPx(t.price)}${x ? ` — 보유 중 최고 ${fmtP(x.mfe)}, 실제 ${fmtP(x.real)}` : ''}`);
+  toast(`🔍 ${fmtT(tTime(t))} ${ACT[t.type]} @ ${fmtPx(t.price)}${x ? ` — 보유 중 최고 ${fmtP(x.mfe)}, 실제 ${fmtP(x.real)}` : ''}`);
 }
 $('trades').addEventListener('click', e => { const j = e.target.dataset && e.target.dataset.j; if (j != null) jumpTo(+j); });
 const closeModal = () => $('modal').style.display = 'none';
@@ -2003,8 +2013,9 @@ window.addEventListener('pagehide', saveNow);
 function restoreGame(s) {
   const si = tIndex.get(s.startTime), ci = tIndex.get(s.curTime);
   if (si == null || ci == null || ci < si || si < 0) return false;
-  const tr = (s.trades || []).map(t => ({ ...t, i: tIndex.get(t.t) }));
-  if (tr.some(t => t.i == null || t.i > ci)) return false;
+  // 봉 주기를 바꾼 연습이면 체결 시각(x)으로 위치를 찾음 — 지금 주기의 데이터보다 이전이면 첫 봉에 두고 차트 표시만 생략
+  const tr = (s.trades || []).map(t => { if (t.x == null) return { ...t, i: tIndex.get(t.t) }; const k = idxBefore(t.x); return { ...t, i: Math.max(0, k), hide: k < 0 }; });
+  if (tr.some(t => t.i == null || t.i < 0 || t.i > ci)) return false;
   stopAuto();
   startIdx = si; cur = ci; PF = s.PF || 1;
   buildC(); applyPrecision();
@@ -2032,9 +2043,72 @@ function restoreGame(s) {
 $('btnNext').onclick = () => step(1);
 $('btnNext6').onclick = () => step(TF.jump);
 const confirmReset = what => !trades.length || confirm(`${what} 바꾸면 현재 연습(계좌·매매기록)이 새로 시작됩니다. 지금까지의 성적은 '내 기록'에 저장됩니다. 계속할까요?`);
+// ── 연습 중 봉 주기 바꾸기: 계좌·포지션·주문·매매기록·그린 선을 그대로 두고 같은 시점의 다른 주기 봉으로 이어서 진행 ──
+let switching = false;
+async function switchTF(nt) {
+  if (nt === tf || switching || !acct || !C[cur]) return;
+  const T2 = TFS[nt], back = () => { $('tf').value = tf; setStatus(); };
+  stopAuto();
+  // 1) 큰 봉으로 바꿀 때 그 큰 봉이 아직 진행 중이면, 지금 주기로 큰 봉이 끝날 때까지 먼저 진행
+  //    (미래를 미리 보지 않도록 — 그 사이 손절·익절·주문·청산은 평소처럼 처리됨)
+  const rem = ((closeT(cur) - KST) % T2.sec + T2.sec) % T2.sec, need = rem ? Math.round((T2.sec - rem) / TF.sec) : 0;
+  if (need > 0) {
+    if (cur + need > C.length - 1) { back(); return toast('남은 데이터가 부족해 봉 주기를 바꿀 수 없습니다.'); }
+    if (!confirm(`지금 ${T2.name}봉이 아직 진행 중입니다.\n${TF.name}봉 ${need}개(${fmtDur(need * TF.sec)})를 먼저 진행해 ${T2.name}봉이 끝나는 시점에서 바꿀까요?\n(그 사이 손절·익절·대기 주문은 평소처럼 처리됩니다)`)) return back();
+  }
+  switching = true;
+  try {
+    // 새 데이터를 먼저 받아 두고 (실패하면 아무것도 바꾸지 않음)
+    const d = await getData(coin, nt);
+    if (!d.real || !cache[`${coin}-${tf}`].real) { if (!d.real) delete cache[`${coin}-${nt}`]; back(); return toast('거래소 데이터를 불러오지 못해 봉 주기를 바꿀 수 없습니다.'); }
+    // 데이터를 받는 동안 봉이 진행됐을 수 있으니 다시 계산
+    const rem2 = ((closeT(cur) - KST) % T2.sec + T2.sec) % T2.sec, need2 = rem2 ? Math.round((T2.sec - rem2) / TF.sec) : 0;
+    for (let k = 0; k < need2; k++) { if (cur >= C.length - 1) break; step(1); }
+    const tc = closeT(cur), D = d.data;
+    // 새 주기에서 '지금'에 해당하는 봉 = tc에 마감되는 봉
+    let lo = 0, hi = D.length - 1, ni = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (D[m].time < tc) { ni = m; lo = m + 1; } else hi = m - 1; }
+    if (ni < HISTORY || D[ni].time + T2.sec !== tc) {
+      back();
+      return toast(ni < HISTORY ? `${T2.name}봉 데이터는 ${fmtT(D[0].time).slice(0, 10)}부터만 있어 이 시점에서는 바꿀 수 없습니다.` : '이 시점의 새 주기 봉을 찾지 못했습니다. 한 봉 진행한 뒤 다시 시도하세요.');
+    }
+    // 2) 지금 주기 기준 값들을 시각으로 바꿔 둠
+    const oldSec = TF.sec;
+    trades.forEach(t => { if (t.x == null) t.x = C[t.i].time + oldSec; if (t.ts == null) t.ts = C[t.i].time; if (t.openT != null && t.openX == null) t.openX = t.openT + oldSec; });
+    if (acct.openT != null && acct.openX == null) acct.openX = acct.openT + oldSec;
+    if (acct.p0 == null) acct.p0 = C[startIdx].close;
+    const startX = closeT(startIdx);
+    // 추세선은 시각 기준 기울기로 바꿔 둠 (수평선·피보나치·알림은 가격만 쓰므로 그대로)
+    const tl = userLines.filter(l => l.kind === 't' && l.obj).map(l => ({ t0: C[l.a].time, pa: l.pa, ps: l.slope / oldSec, t1: l.t1, t2: l.t2 }));
+    const keep = userLines.filter(l => l.kind !== 't').map(l => ({ kind: l.kind, p1: l.p1, t1: l.t1, p2: l.p2, t2: l.t2 }));
+    // 3) 새 주기로 교체
+    clearLines(); reviewMarks = [];
+    tf = nt; TF = T2; LOOKAHEAD = TF.look; $('tf').value = tf;
+    useRaw(D); buildC();
+    cur = ni;
+    const s0 = idxBefore(startX); startIdx = Math.min(cur, Math.max(0, s0));
+    trades.forEach(t => { const k = idxBefore(t.x); t.i = Math.min(cur, Math.max(0, k)); t.hide = k < 0; });
+    orders.forEach(o => { o.at = cur; if (o.armedAt != null) o.armedAt = null; });
+    keep.forEach(l => { if (drawLine(l)) userLines.push(l); });
+    tl.forEach(s => {
+      const pAt = t => s.pa + s.ps * (t - s.t0);
+      let a = idxBefore(Math.min(s.t1, s.t2) + 1), b = idxBefore(Math.max(s.t1, s.t2) + 1);
+      if (a < 0) return;
+      if (b <= a) b = Math.min(cur, a + 1);
+      if (b <= a) return;
+      const l = { kind: 't', t1: C[a].time, p1: pAt(C[a].time), t2: C[b].time, p2: pAt(C[b].time) };
+      if (drawLine(l)) userLines.push(l);
+    });
+    renderAll(); setTitle(); setStatus();
+    saveNow();
+    toast(`${T2.name}봉으로 바꿔서 이어갑니다 · ${fmtT(C[cur].time)}`);
+  } finally { switching = false; }
+}
 $('tf').onchange = async () => {
-  if (!confirmReset('봉 주기를')) { $('tf').value = tf; return; }
-  await loadTF($('tf').value, blind ? null : C[cur].time);
+  const nt = $('tf').value;
+  // 연습 중이면 계좌·매매기록을 유지한 채 같은 시점의 다른 주기 봉으로 이어감
+  if (acct && C[cur]) return switchTF(nt);
+  await loadTF(nt, blind ? null : C[cur].time);
 };
 $('coin').onchange = async () => {
   if (!confirmReset('코인을')) { $('coin').value = coin; return; }
@@ -2172,25 +2246,33 @@ $('btnClose').onclick = () => act('close');
 
 // ───────────── 시작 ─────────────
 // keepTime: 주기·코인을 바꿀 때 보던 시점 근처에서 이어서 시작 / restore: 저장된 연습 이어하기
-async function loadTF(newTf, keepTime, restore = null) {
-  finalizeGame();
-  stopAuto();
-  tf = newTf; TF = TFS[tf]; LOOKAHEAD = TF.look;
-  $('tf').value = tf; $('coin').value = coin;
-  $('tf').disabled = $('coin').disabled = true;
-  $('status').textContent = `${coin} ${TF.name}봉 데이터 불러오는 중…`;
-  const key = `${coin}-${tf}`;
+// 코인·주기 데이터 받기 (한 번 받은 건 메모리에 보관)
+async function getData(c, t) {
+  const key = `${c}-${t}`;
   if (!cache[key]) {
-    const res = await fetchBinance(`${coin}USDT`, tf, TF.pages);
-    cache[key] = res && res.data.length > 500 ? { data: res.data, real: true } : { data: sampleData(TF.sec), real: false };
+    $('tf').disabled = $('coin').disabled = true;
+    $('status').textContent = `${c} ${TFS[t].name}봉 데이터 불러오는 중…`;
+    const res = await fetchBinance(`${c}USDT`, t, TFS[t].pages);
+    cache[key] = res && res.data.length > 500 ? { data: res.data, real: true } : { data: sampleData(TFS[t].sec), real: false };
+    $('tf').disabled = $('coin').disabled = false;
   }
-  $('tf').disabled = $('coin').disabled = false;
-  RAW = cache[key].data;
+  return cache[key];
+}
+// 새 데이터(RAW)를 현재 주기로 적용 — 시각→인덱스 표, 버튼 글자, 날짜 범위
+function useRaw(data) {
+  RAW = data;
   $('btnNext6').textContent = `⏩ +${TF.jumpTxt}`; $('btnNext6').title = `${TF.jump}봉(${TF.jumpTxt}) 넘기기`;
   $('mJump').textContent = `⏩ ${TF.jumpTxt}`;
   tIndex.clear(); RAW.forEach((c, i) => tIndex.set(c.time, i));
   $('startDate').min = fmtReal(RAW[HISTORY].time).slice(0, 10);
   $('startDate').max = fmtReal(RAW[RAW.length - 50].time).slice(0, 10);
+}
+async function loadTF(newTf, keepTime, restore = null) {
+  finalizeGame();
+  stopAuto();
+  tf = newTf; TF = TFS[tf]; LOOKAHEAD = TF.look;
+  $('tf').value = tf; $('coin').value = coin;
+  useRaw((await getData(coin, tf)).data);
   if (restore && restoreGame(restore)) return;
   let idx = -1;
   if (keepTime != null) {
