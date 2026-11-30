@@ -75,7 +75,7 @@
   .acct-sum{flex:1;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;font-variant-numeric:tabular-nums;align-items:baseline}
   .acct-sum .r{font-size:16px;font-weight:700}
   .acct-head .chev{color:var(--muted);transition:transform .15s;flex:none}
-  #acctCard.open .chev{transform:rotate(180deg)}
+  .card.open .chev{transform:rotate(180deg)}
   #acctCard.open #totalRet{display:none}
   .pos{color:var(--up)} .neg{color:var(--down)}
   .ratio{display:flex;gap:6px;margin-bottom:8px}
@@ -332,9 +332,15 @@
       <div id="signals" class="muted">-</div>
     </div>
 
-    <div class="card">
-      <h3>매매 기록 & 타점 평가</h3>
-      <div id="trades" class="muted">아직 매매가 없습니다. 차트를 보고 매수/매도해 보세요.</div>
+    <div class="card" id="tradesCard">
+      <div id="tradesHead" class="acct-head" role="button" tabindex="0" aria-expanded="false">
+        <span class="acct-t">매매 기록</span>
+        <span id="tradesSum" class="acct-sum"></span>
+        <span class="chev">▾</span>
+      </div>
+      <div id="tradesBody" style="display:none;margin-top:10px">
+        <div id="trades" class="muted">아직 매매가 없습니다. 차트를 보고 매수/매도해 보세요.</div>
+      </div>
     </div>
   </aside>
 </div>
@@ -1475,17 +1481,22 @@ function renderVault() {
   if (v > 0 && eq < base * 0.7) t += ` · <span class="neg">거래 계좌가 많이 줄었습니다. 재투자할지, 줄어든 금액으로 버틸지 정해 보세요.</span>`;
   $('vaultInfo').innerHTML = t;
 }
-// 계좌 카드 접기/펼치기 (마지막 상태 기억)
-const K_ACCT = 'coinTrainer.acctOpen.v1';
-function setAcctOpen(open) {
-  $('acctCard').classList.toggle('open', open);
-  $('acctBody').style.display = open ? 'block' : 'none';
-  $('acctHead').setAttribute('aria-expanded', open);
-  store.set(K_ACCT, open);
+// 카드 접기/펼치기 (계좌 · 매매 기록) — 마지막 상태 기억
+function makeFold(name, key) {
+  const card = $(name + 'Card'), head = $(name + 'Head'), body = $(name + 'Body');
+  const set = open => {
+    card.classList.toggle('open', open);
+    body.style.display = open ? 'block' : 'none';
+    head.setAttribute('aria-expanded', open);
+    store.set(key, open);
+  };
+  head.onclick = () => set(!card.classList.contains('open'));
+  head.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); head.onclick(); } };
+  set(!!store.get(key));
+  return set;
 }
-$('acctHead').onclick = () => setAcctOpen(!$('acctCard').classList.contains('open'));
-$('acctHead').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); $('acctHead').onclick(); } };
-setAcctOpen(!!store.get(K_ACCT));
+makeFold('acct', 'coinTrainer.acctOpen.v1');
+makeFold('trades', 'coinTrainer.tradesOpen.v1');
 $('vOut').onclick = () => vaultMove(parseFloat($('vaultIn').value), 'out');
 $('vBack').onclick = () => vaultMove(parseFloat($('vaultIn').value), 'in');
 document.querySelectorAll('#vaultBox [data-v]').forEach(b => b.onclick = () => {
@@ -1500,7 +1511,18 @@ document.querySelectorAll('#vaultBox [data-v]').forEach(b => b.onclick = () => {
   vaultMove(acct.cash * (k === 'c25' ? 0.25 : 0.5), 'out');
 });
 const AUTO_TXT = { sl: '손절 주문', tp: '익절 주문', limit: '지정가', stop: '조건부', trail: '추적 손절', tp1: '1차 익절', be: '본절 손절' };
+// 접힌 매매 기록 카드의 한 줄 요약: 횟수 · 승률 · 실현손익 합계 · 마지막 매매
+function renderTradesSum() {
+  if (!trades.length) { $('tradesSum').innerHTML = '<span class="muted">아직 없음</span>'; return; }
+  const ex = trades.filter(t => t.result), w = ex.filter(t => t.result.pnl > 0).length, pnl = ex.reduce((a, t) => a + t.result.pnl, 0);
+  const l = trades[trades.length - 1];
+  const sm = [`<span><b>${trades.length}</b>회</span>`];
+  if (ex.length) sm.push(`<span><span class="muted">승률</span> ${Math.round(w / ex.length * 100)}% <span class="muted">(${w}/${ex.length})</span></span>`, `<span class="${cls(pnl)}">${pnl > 0 ? '+' : ''}${fmtN(pnl, 0)} USDT</span>`);
+  sm.push(`<span><span class="muted">최근</span> ${ACT[l.type]}${l.auto ? `·${AUTO_MK[l.auto]}` : ''} <span class="${l.eval.g}">${l.eval.label}</span></span>`);
+  $('tradesSum').innerHTML = sm.join('');
+}
 function renderTrades() {
+  renderTradesSum();
   if (!trades.length) { $('trades').innerHTML = '<span class="muted">아직 매매가 없습니다. 차트를 보고 매수/매도해 보세요.</span>'; return; }
   $('trades').innerHTML = trades.slice().reverse().map((t, k) => {
     const e = t.eval, h = hindsight(t), idx = trades.length - 1 - k;
