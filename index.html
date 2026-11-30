@@ -70,6 +70,13 @@
   .kv{display:grid;grid-template-columns:1fr auto;gap:4px 8px;font-variant-numeric:tabular-nums}
   .kv span:nth-child(odd){color:var(--muted)}
   .big{font-size:22px;font-weight:700}
+  .acct-head{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;-webkit-user-select:none;min-height:28px}
+  .acct-head .acct-t{font-size:13px;color:var(--muted);font-weight:600;flex:none}
+  .acct-sum{flex:1;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;font-variant-numeric:tabular-nums;align-items:baseline}
+  .acct-sum .r{font-size:16px;font-weight:700}
+  .acct-head .chev{color:var(--muted);transition:transform .15s;flex:none}
+  #acctCard.open .chev{transform:rotate(180deg)}
+  #acctCard.open #totalRet{display:none}
   .pos{color:var(--up)} .neg{color:var(--down)}
   .ratio{display:flex;gap:6px;margin-bottom:8px}
   .ratio button{flex:1}
@@ -231,25 +238,6 @@
 
   <aside>
     <div class="card">
-      <h3>계좌 현황</h3>
-      <div class="big" id="totalRet">0.00%</div>
-      <div class="kv" id="acctKv" style="margin-top:8px"></div>
-      <div id="vaultBox" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line, #2a2e39)">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
-          <b>💰 적립금 (현금화)</b><span><b id="vaultAmt">0</b> USDT</span>
-        </div>
-        <div class="orow" style="flex-wrap:wrap">
-          <input id="vaultIn" class="wide" type="number" step="any" inputmode="decimal" placeholder="금액 (USDT)">
-          <button id="vOut">현금화</button><button id="vBack">재투자</button>
-        </div>
-        <div class="orow" style="flex-wrap:wrap;font-size:12px">
-          <button data-v="p50">수익의 50%</button><button data-v="c25">현금의 25%</button><button data-v="c50">현금의 50%</button><button data-v="all">적립금 전액</button>
-        </div>
-        <div id="vaultInfo" class="muted" style="font-size:12px"></div>
-      </div>
-    </div>
-
-    <div class="card">
       <h3 style="display:flex;justify-content:space-between;align-items:center">주문
         <span class="seg" id="modeBtns"><button data-m="spot" class="on">현물</button><button data-m="fut">선물</button></span></h3>
       <div class="orow">
@@ -311,6 +299,32 @@
       </div>
       <div id="pending"></div>
       <div class="hint" id="orderHint"></div>
+    </div>
+
+    <div class="card" id="acctCard">
+      <!-- 접힌 상태: 한 줄 요약 / 탭하면 상세(계좌 · 적립금) 펼침 -->
+      <div id="acctHead" class="acct-head" role="button" tabindex="0" aria-expanded="false">
+        <span class="acct-t">계좌</span>
+        <span id="acctSum" class="acct-sum"></span>
+        <span class="chev">▾</span>
+      </div>
+      <div id="acctBody" style="display:none;margin-top:10px">
+        <div class="big" id="totalRet">0.00%</div>
+        <div class="kv" id="acctKv" style="margin-top:8px"></div>
+        <div id="vaultBox" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line, #2a2e39)">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
+            <b>💰 적립금 (현금화)</b><span><b id="vaultAmt">0</b> USDT</span>
+          </div>
+          <div class="orow" style="flex-wrap:wrap">
+            <input id="vaultIn" class="wide" type="number" step="any" inputmode="decimal" placeholder="금액 (USDT)">
+            <button id="vOut">현금화</button><button id="vBack">재투자</button>
+          </div>
+          <div class="orow" style="flex-wrap:wrap;font-size:12px">
+            <button data-v="p50">수익의 50%</button><button data-v="c25">현금의 25%</button><button data-v="c50">현금의 50%</button><button data-v="all">적립금 전액</button>
+          </div>
+          <div id="vaultInfo" class="muted" style="font-size:12px"></div>
+        </div>
+      </div>
     </div>
 
     <div class="card">
@@ -1259,6 +1273,17 @@ function updateUI() {
   const md = mddOf(curveNow()).mdd;
   if (md < -0.05) h += row('최대 낙폭 (MDD)', `<span class="neg">${fmtP(md)}</span> <span class="muted">(최고점 대비)</span>`);
   $('acctKv').innerHTML = h + row('단순 보유(B&H) 수익률', pc(bh)) + row('남은 연습 구간', `<span class="muted">${remainText()}</span>`);
+  // 접힌 계좌 카드의 한 줄 요약
+  const sm = [`<span class="r ${cls(ret)}">${fmtP(ret)}</span>`, `<span>${fmtN(eq, 0)} <span class="muted">USDT</span></span>`];
+  if (mode === 'fut' && acct.pos) {
+    const p = acct.pos, roe = p.side * (price - p.entry) * p.qty / p.margin * 100;
+    sm.push(`<span><b class="${p.side > 0 ? 'pos' : 'neg'}">${p.side > 0 ? '롱' : '숏'} ${p.lev}x</b> ${pc(roe)}</span>`);
+  } else if (mode === 'spot' && acct.btc > 0) sm.push(`<span><span class="muted">보유</span> ${pc((price * (1 - feeRate()) / (acct.cost / acct.btc) - 1) * 100)}</span>`);
+  else sm.push('<span class="muted">포지션 없음</span>');
+  if (curHold() > 0) sm.push(`<span class="muted">⏱ ${fmtDur(curHold())}</span>`);
+  if (md < -0.05) sm.push(`<span><span class="muted">MDD</span> <span class="neg">${fmtP(md)}</span></span>`);
+  if (v) sm.push(`<span class="muted">💰 ${fmtN(v, 0)}</span>`);
+  $('acctSum').innerHTML = sm.join('');
   // 하단 바 요약
   $('mRet').innerHTML = pc(ret);
   let info = `${blind ? fmtT(C[cur].time) : fmtT(C[cur].time).slice(5)} · ${fmtPx(price)}`;
@@ -1450,6 +1475,17 @@ function renderVault() {
   if (v > 0 && eq < base * 0.7) t += ` · <span class="neg">거래 계좌가 많이 줄었습니다. 재투자할지, 줄어든 금액으로 버틸지 정해 보세요.</span>`;
   $('vaultInfo').innerHTML = t;
 }
+// 계좌 카드 접기/펼치기 (마지막 상태 기억)
+const K_ACCT = 'coinTrainer.acctOpen.v1';
+function setAcctOpen(open) {
+  $('acctCard').classList.toggle('open', open);
+  $('acctBody').style.display = open ? 'block' : 'none';
+  $('acctHead').setAttribute('aria-expanded', open);
+  store.set(K_ACCT, open);
+}
+$('acctHead').onclick = () => setAcctOpen(!$('acctCard').classList.contains('open'));
+$('acctHead').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); $('acctHead').onclick(); } };
+setAcctOpen(!!store.get(K_ACCT));
 $('vOut').onclick = () => vaultMove(parseFloat($('vaultIn').value), 'out');
 $('vBack').onclick = () => vaultMove(parseFloat($('vaultIn').value), 'in');
 document.querySelectorAll('#vaultBox [data-v]').forEach(b => b.onclick = () => {
