@@ -370,16 +370,17 @@ const KST = 9 * 3600;          // 차트 시간을 한국시간으로 표시
 // 봉 주기별 설정: sec=봉 길이, look=사후평가 봉 수, lookTxt=그 기간, jump=빨리감기 봉 수,
 // k=변동성 배율(이격도·사후평가 기준을 주기에 맞게 조정), pages=불러올 1000봉 묶음 수
 const TFS = {
-  '15m': { name: '15분',  sec: 900,   look: 16, lookTxt: '4시간', jump: 4,  jumpTxt: '1시간', k: 0.35, pages: 24 },
-  '30m': { name: '30분',  sec: 1800,  look: 16, lookTxt: '8시간', jump: 2,  jumpTxt: '1시간', k: 0.5,  pages: 20 },
-  '1h':  { name: '1시간', sec: 3600,  look: 24, lookTxt: '1일',   jump: 6,  jumpTxt: '6시간', k: 0.65, pages: 20 },
-  '4h':  { name: '4시간', sec: 14400, look: 12, lookTxt: '2일',   jump: 6,  jumpTxt: '1일',   k: 1,    pages: 20 },
-  '1d':  { name: '1일',   sec: 86400, look: 7,  lookTxt: '7일',   jump: 7,  jumpTxt: '1주',   k: 1.8,  pages: 4 },
+  '15m': { name: '15분',  sec: 900,   look: 16, lookTxt: '4시간', jump: 4,  jumpTxt: '1시간', k: 0.35, pages: 105 },
+  '30m': { name: '30분',  sec: 1800,  look: 16, lookTxt: '8시간', jump: 2,  jumpTxt: '1시간', k: 0.5,  pages: 88 },
+  '1h':  { name: '1시간', sec: 3600,  look: 24, lookTxt: '1일',   jump: 6,  jumpTxt: '6시간', k: 0.65, pages: 90 },
+  '4h':  { name: '4시간', sec: 14400, look: 12, lookTxt: '2일',   jump: 6,  jumpTxt: '1일',   k: 1,    pages: 25 },
+  '1d':  { name: '1일',   sec: 86400, look: 7,  lookTxt: '7일',   jump: 7,  jumpTxt: '1주',   k: 1.8,  pages: 5 },
 };
 let tf = '4h', TF = TFS[tf], LOOKAHEAD = TF.look, coin = 'BTC';
 const cache = {};
 const INITIAL = 10000;         // 시작 자본 (USDT)
 const HISTORY = 150;           // 시작 시점 이전에 보여줄 최소 봉 수
+let R0 = 0;                     // 차트에 그린 첫 봉의 인덱스 (차트 논리 좌표 = 인덱스 - R0)
 
 let RAW = [];                  // 거래소에서 받은 원본 캔들
 let C = [];                    // 화면·계산에 쓰는 캔들 (블라인드 모드면 가격을 배율로 바꾼 것)
@@ -433,20 +434,31 @@ async function fetchBinance(symbol, interval, pages) {
     try {
       const base = `${h}/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=1000`;
       const get = async url => { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return r.json(); };
-      // 1) 최신 1000봉을 받아 기준 시각을 잡고
-      const first = await get(base);
+      const getRetry = async url => { for (let k = 0; ; k++) { try { return await get(url); } catch (e) { if (k >= 2) throw e; await new Promise(r => setTimeout(r, 400 * (k + 1))); } } };
+      // 1) 최신 1000봉으로 기준 시각을, 가장 오래된 1봉으로 상장 시점을 잡고
+      const [first, oldest] = await Promise.all([get(base), get(`${base.replace('limit=1000', 'limit=1')}&startTime=0`).catch(() => [])]);
       if (!first.length) throw new Error('empty');
       const step = first.length > 1 ? first[1][0] - first[0][0] : 0;
-      // 2) 그 이전 구간들은 동시에 요청 (순서대로 받으면 페이지 수만큼 느려짐)
-      const jobs = [];
-      for (let p = 1; p < pages && step; p++) {
-        const end = first[0][0] - 1 - (p - 1) * 1000 * step;
-        jobs.push(get(`${base}&endTime=${end}`).catch(() => []));
-      }
-      $('status').textContent = `데이터 불러오는 중… (${pages}구간)`;
-      const rest = await Promise.all(jobs);
+      // 상장 이후 구간만 요청 (그 이전은 빈 응답이라 낭비)
+      if (step && oldest.length) pages = Math.min(pages, Math.ceil((first[0][0] - oldest[0][0]) / (1000 * step)) + 1);
+      // 2) 그 이전 구간들은 8개씩 나눠 동시에 요청 — 실패한 구간은 두 번 더 시도
+      const ends = [];
+      for (let p = 1; p < pages && step; p++) ends.push(first[0][0] - 1 - (p - 1) * 1000 * step);
+      const rest = new Array(ends.length); let done = 0, failAt = ends.length;
+      const show = () => { $('status').textContent = `데이터 불러오는 중… ${Math.round((done + 1) / (ends.length + 1) * 100)}% (${(done + 1) * 1000 >= 1e4 ? Math.round((done + 1) / 10) / 100 + '만' : (done + 1) * 1000}봉)`; };
+      show();
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(8, ends.length) }, async () => {
+        while (next < ends.length) {
+          const p = next++;
+          try { rest[p] = await getRetry(`${base}&endTime=${ends[p]}`); } catch (e) { rest[p] = null; failAt = Math.min(failAt, p); }
+          done++; show();
+        }
+      }));
+      // 중간 구간이 끝내 실패하면 그보다 오래된 구간은 버림 (데이터 중간에 구멍이 생기지 않게)
+      const ok = rest.slice(0, failAt);
       const map = new Map();
-      [first, ...rest].flat().forEach(r => map.set(r[0], r));   // 겹치는 봉 제거
+      [first, ...ok].flat().forEach(r => map.set(r[0], r));   // 겹치는 봉 제거
       const now = Date.now();
       const all = [...map.values()].sort((a, b) => a[0] - b[0]);
       return { src: 'Binance', data: all.filter(r => r[6] < now).map(r => ({
@@ -591,13 +603,15 @@ const barL = (arr, i) => arr[i] == null ? { time: C[i].time } : { time: C[i].tim
 const barH = i => MHIST[i] == null ? { time: C[i].time } : { time: C[i].time, value: MHIST[i], color: MHIST[i] >= 0 ? 'rgba(38,166,154,.6)' : 'rgba(239,83,80,.6)' };
 
 function renderAll() {
-  const idx = [...Array(cur + 1).keys()];
+  // 차트에는 시작 시점 2000봉 전부터만 그림 (데이터가 수만 봉이어도 가볍게)
+  R0 = Math.max(0, Math.min(startIdx, cur) - 2000);
+  const idx = Array.from({ length: cur + 1 - R0 }, (_, k) => R0 + k);
   sCandle.setData(idx.map(barC)); sVol.setData(idx.map(barV));
   sMA20.setData(idx.map(i => barL(MA20, i))); sMA60.setData(idx.map(i => barL(MA60, i))); sMA120.setData(idx.map(i => barL(MA120, i)));
   sBBU.setData(idx.map(i => barL(BBU, i))); sBBL.setData(idx.map(i => barL(BBL, i)));
   sRSI.setData(idx.map(i => barL(RSI, i)));
   sMacd.setData(idx.map(i => barL(MACD, i))); sSig.setData(idx.map(i => barL(MSIG, i))); sHist.setData(idx.map(barH));
-  main.timeScale().setVisibleLogicalRange({ from: cur - 130, to: cur + 8 });
+  main.timeScale().setVisibleLogicalRange({ from: cur - R0 - 130, to: cur - R0 + 8 });
   applyView(); setMarkers(); updateUI(); legend(cur); htfFull();
 }
 function pushBar(i) {
@@ -635,7 +649,8 @@ function htfFull() {
   $('htfBox').style.display = showHTF ? 'block' : 'none';
   $('btnHTF').classList.toggle('on', showHTF);
   if (!showHTF || !C[cur]) return;
-  hb = []; for (let i = 0; i <= cur; i++) htfAdd(i);
+  hb = []; for (let i = R0; i <= cur; i++) htfAdd(i);
+  if (R0 > 0 && hb.length > 21) hb.shift();   // 잘려서 시작한 첫 묶음은 버림
   sHC.setData(hb.map(hBar)); sHMA.setData(hb.map((_, j) => hMA(j)));
   htfC.timeScale().setVisibleLogicalRange({ from: hb.length - 45, to: hb.length + 1 });
   $('htfCap').textContent = `${HTF[tf][1]}봉 · MA20`;
@@ -732,7 +747,8 @@ CHARTS.forEach(([ch]) => ch.subscribeCrosshairMove(onMove));
 // ───────────── 리플레이 ─────────────
 // 랜덤 시작: 최신 데이터까지 최소 데이터의 40%(그리고 최소 1500봉)가 남도록 앞쪽 구간에서 고름
 function randomStart() {
-  const minRemain = Math.min(RAW.length - HISTORY - 50, Math.max(1500, Math.floor(RAW.length * 0.4)));
+  // 시작 후 최소 남길 봉 수 — 데이터가 길어도 최근 구간까지 고르게 뽑히도록 상한 15000봉
+  const minRemain = Math.min(RAW.length - HISTORY - 50, Math.max(1500, Math.min(15000, Math.floor(RAW.length * 0.4))));
   const maxStart = RAW.length - 1 - minRemain;
   return HISTORY + Math.floor(Math.random() * Math.max(1, maxStart - HISTORY));
 }
@@ -768,7 +784,7 @@ function newGame(idx) {
 function step(n = 1) {
   if (reviewMarks.length) { reviewMarks = []; setMarkers(); }
   // 복기로 지난 시점을 보고 있었다면 현재 봉으로 화면을 되돌림
-  if (jumped) { jumped = false; main.timeScale().setVisibleLogicalRange({ from: cur - 130, to: cur + 8 }); }
+  if (jumped) { jumped = false; main.timeScale().setVisibleLogicalRange({ from: cur - R0 - 130, to: cur - R0 + 8 }); }
   for (let k = 0; k < n; k++) {
     if (cur >= C.length - 1) { stopAuto(); finalizeGame(); toast('최신 봉까지 모두 진행했습니다.'); report(); break; }
     cur++; pushBar(cur);
@@ -1735,7 +1751,7 @@ function jumpTo(idx) {
   if (x) reviewMarks.push({ time: C[x.bi].time, position: x.dir > 0 ? 'aboveBar' : 'belowBar', color: '#f5c542', shape: 'circle', text: `최고 ${fmtP(x.mfe)}` });
   setMarkers();
   const from = (x ? x.o : t.i) - 40, to = Math.max(Math.min(cur, t.i + 40) + 5, from + 70);
-  main.timeScale().setVisibleLogicalRange({ from, to });
+  main.timeScale().setVisibleLogicalRange({ from: from - R0, to: to - R0 });
   jumped = true;
   if (innerWidth <= 900) document.querySelector('.charts').scrollIntoView({ behavior: 'smooth', block: 'start' });
   toast(`🔍 ${fmtT(C[t.i].time)} ${ACT[t.type]} @ ${fmtPx(t.price)}${x ? ` — 보유 중 최고 ${fmtP(x.mfe)}, 실제 ${fmtP(x.real)}` : ''}`);
@@ -1936,7 +1952,7 @@ const onChartTap = p => {
   if (!drawMode || !p.point || p.logical == null) return;
   const price = sCandle.coordinateToPrice(p.point.y);
   if (price == null) return;
-  const i = Math.max(0, Math.min(C.length - 1, Math.round(p.logical)));
+  const i = Math.max(R0, Math.min(C.length - 1, Math.round(p.logical) + R0));
   if (drawMode === 'h') {
     const l = { kind: 'h', p1: price }; drawLine(l); userLines.push(l);
     setDrawMode(null); toast(`수평선 ${fmtPx(price)}`); scheduleSave();
