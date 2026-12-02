@@ -95,6 +95,7 @@
   .ttag{font-size:11px;padding:1px 7px;border-radius:10px;background:rgba(74,163,255,.15);color:#9cc8ff}
   .memo{font-size:12px;margin-top:4px;color:#d6dae3}
   #riskInfo{color:var(--text)}
+  .orow button.pick{padding:3px 5px;margin-left:-2px}
   button.drawing{background:var(--mid);border-color:var(--mid);color:#000}
   #mainChart{z-index:1}
   #htfBox{position:absolute;top:6px;left:8px;width:250px;height:150px;z-index:10;pointer-events:none;display:none;
@@ -245,14 +246,14 @@
         수수료 <input id="fee" type="number" step="0.01" value="0.1" style="width:56px">%
       </div>
       <div class="orow" id="limitRow" style="display:none">
-        지정가 <input id="limitPx" class="wide" type="number" step="any" inputmode="decimal">
+        지정가 <input id="limitPx" class="wide" type="number" step="any" inputmode="decimal"><button class="pick" data-pick="limitPx" title="차트를 탭해서 가격 입력">📍</button>
         <button id="limitNow">현재가</button>
       </div>
       <div class="orow" id="stopRow" style="display:none;flex-wrap:wrap">
         <span class="seg" id="sdBtns"><button data-d="auto" class="on">자동</button><button data-d="up">↑ 상승돌파</button><button data-d="down">↓ 하락돌파</button></span>
-        감시가 <input id="stopTrig" class="wide" type="number" step="any" inputmode="decimal">
+        감시가 <input id="stopTrig" class="wide" type="number" step="any" inputmode="decimal"><button class="pick" data-pick="stopTrig" title="차트를 탭해서 가격 입력">📍</button>
         <button id="stopNow">현재가</button>
-        주문가 <input id="stopPx" class="wide" type="number" step="any" inputmode="decimal" placeholder="비우면 시장가">
+        주문가 <input id="stopPx" class="wide" type="number" step="any" inputmode="decimal" placeholder="비우면 시장가"><button class="pick" data-pick="stopPx" title="차트를 탭해서 가격 입력">📍</button>
         <span id="stopInfo" class="muted" style="flex-basis:100%;font-size:12px"></span>
       </div>
       <div id="futOpts" style="display:none;margin-bottom:8px;font-size:12px">
@@ -262,13 +263,13 @@
         </select>배 <span class="muted">· 격리 마진 · 유지증거금률 0.5% · 펀딩비 8시간마다 0.01% (롱이 숏에게 지급)</span>
       </div>
       <div class="orow">
-        손절 <input id="slPct" type="number" step="0.5" min="0" placeholder="없음" inputmode="decimal">%
-        익절 <input id="tpPct" type="number" step="0.5" min="0" placeholder="없음" inputmode="decimal">%
+        손절 <input id="slPct" type="number" step="0.5" min="0" placeholder="없음" inputmode="decimal">%<button class="pick" data-pick="slPct" title="차트를 탭해서 가격 입력">📍</button>
+        익절 <input id="tpPct" type="number" step="0.5" min="0" placeholder="없음" inputmode="decimal">%<button class="pick" data-pick="tpPct" title="차트를 탭해서 가격 입력">📍</button>
         <button id="btnStops" title="지금 보유 중인 포지션에 손절·익절 적용">보유분에 적용</button>
       </div>
       <div class="orow" style="flex-wrap:wrap">
         <span title="가격이 유리하게 가면 손절가가 최고점(숏은 최저점)에서 이만큼 떨어진 곳으로 따라옵니다">추적 <input id="trPct" type="number" step="0.5" min="0" placeholder="없음" inputmode="decimal">%</span>
-        <span title="이 가격에 닿으면 절반을 먼저 정리합니다">1차 익절 <input id="tp1Pct" type="number" step="0.5" min="0" placeholder="없음" inputmode="decimal">% <span class="muted">(절반)</span></span>
+        <span title="이 가격에 닿으면 절반을 먼저 정리합니다">1차 익절 <input id="tp1Pct" type="number" step="0.5" min="0" placeholder="없음" inputmode="decimal">%<button class="pick" data-pick="tp1Pct" title="차트를 탭해서 가격 입력">📍</button> <span class="muted">(절반)</span></span>
         <label style="display:inline-flex;align-items:center;gap:3px" title="1차 익절 후 남은 물량의 손절가를 진입가(수수료 포함)로 올립니다"><input id="beChk" type="checkbox" checked style="width:auto"> 1차 후 본절</label>
       </div>
       <div class="orow" id="rrInfo" style="font-size:12px"></div>
@@ -472,6 +473,54 @@ async function fetchBinance(symbol, interval, pages) {
       return { src: 'Binance', data: all.filter(r => r[6] < now).map(r => ({
         time: Math.floor(r[0] / 1000) + KST, open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[5] })) };
     } catch (e) { console.warn('fetch fail', h, e); }
+  }
+  return null;
+}
+// ── 차트 데이터 기기 저장 (IndexedDB) — 한 번 받은 봉은 저장해 두고 다음엔 새 봉만 받음 ──
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('noteData', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('bars');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const run = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => { const tx = db.transaction('bars', mode), rq = fn(tx.objectStore('bars')); tx.oncomplete = () => res(rq.result); tx.onerror = tx.onabort = () => rej(tx.error); });
+  };
+  return {
+    get: k => run('readonly', s => s.get(k)).catch(() => null),
+    set: (k, v) => run('readwrite', s => s.put(v, k)).catch(e => console.warn('저장 실패', e)),
+    clear: () => run('readwrite', s => s.clear()).catch(() => null),
+  };
+})();
+// 숫자 배열(Float64Array)로 묶어서 저장 — 객체 10만 개보다 훨씬 작고 빠름
+function packBars(d) {
+  const n = d.length, col = k => { const a = new Float64Array(n); for (let i = 0; i < n; i++) a[i] = d[i][k]; return a; };
+  return { v: 1, n, at: Date.now(), t: col('time'), o: col('open'), h: col('high'), l: col('low'), c: col('close'), vo: col('volume') };
+}
+function unpackBars(p) {
+  const out = new Array(p.n);
+  for (let i = 0; i < p.n; i++) out[i] = { time: p.t[i], open: p.o[i], high: p.h[i], low: p.l[i], close: p.c[i], volume: p.vo[i] };
+  return out;
+}
+// 저장된 마지막 봉 이후의 새 봉만 받기 (실패하면 null)
+async function fetchNewer(symbol, interval, lastTime) {
+  const hosts = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api1.binance.com'];
+  for (const h of hosts) {
+    try {
+      const out = []; let s = (lastTime - KST) * 1000 + 1;
+      for (let p = 0; p < 60; p++) {
+        const r = await fetch(`${h}/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=1000&startTime=${s}`);
+        if (!r.ok) throw new Error(r.status);
+        const rows = await r.json();
+        out.push(...rows);
+        if (rows.length < 1000) break;
+        s = rows[rows.length - 1][0] + 1;
+      }
+      const now = Date.now();
+      return out.filter(r => r[6] < now).map(r => ({ time: Math.floor(r[0] / 1000) + KST, open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[5] }));
+    } catch (e) { console.warn('fetch newer fail', h, e); }
   }
   return null;
 }
@@ -1957,11 +2006,37 @@ const DRAW_BTN = { h: 'btnHLine', t: 'btnTLine', f: 'btnFib', a: 'btnAlert' };
 function setDrawMode(m) {
   drawMode = m; drawAnchor = null;
   Object.entries(DRAW_BTN).forEach(([k, id]) => $(id).classList.toggle('drawing', m === k));
+  document.querySelectorAll('button.pick').forEach(b => b.classList.toggle('drawing', m === 'pick:' + b.dataset.pick));
 }
+// ── 📍 차트를 탭해서 주문 칸에 가격 넣기 ── (손절·익절 칸은 기준가 대비 %로 바꿔 넣음)
+const PICK_NAME = { limitPx: '지정가', stopTrig: '감시가', stopPx: '주문가', slPct: '손절', tpPct: '익절', tp1Pct: '1차 익절' };
+function pickBase() {
+  const b = posBase(); if (b) return { px: b.entry, what: '평단' };
+  const v = id => { const x = parseFloat($(id).value); return x > 0 ? x : null; };
+  const px = orderType === 'limit' ? v('limitPx') : orderType === 'stop' ? v('stopPx') || v('stopTrig') : null;
+  return px ? { px, what: '주문가' } : { px: C[cur].close, what: '현재가' };
+}
+function fillPick(id, price) {
+  const el = $(id);
+  if (id.endsWith('Pct')) {
+    const b = pickBase(), pct = Math.abs(price - b.px) / b.px * 100;
+    if (pct < 0.01) return toast(`${b.what}와 너무 가깝습니다. 조금 떨어진 곳을 탭하세요.`);
+    el.value = +pct.toFixed(2);
+    toast(`${PICK_NAME[id]} ${fmtPx(price)} → ${b.what} ${fmtPx(b.px)} 대비 ${el.value}%`);
+  } else { el.value = price.toFixed(PD); toast(`${PICK_NAME[id]} ${fmtPx(price)}`); }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+document.querySelectorAll('button.pick').forEach(b => b.onclick = () => {
+  if (!C.length) return;
+  const m = 'pick:' + b.dataset.pick;
+  setDrawMode(drawMode === m ? null : m);
+  if (drawMode) toast(`차트에서 ${PICK_NAME[b.dataset.pick]}로 쓸 가격 위치를 탭하세요.`);
+});
 const onChartTap = p => {
   if (!drawMode || !p.point || p.logical == null) return;
   const price = sCandle.coordinateToPrice(p.point.y);
   if (price == null) return;
+  if (drawMode.startsWith('pick:')) { const id = drawMode.slice(5); setDrawMode(null); return price > 0 && fillPick(id, price); }
   const i = Math.max(R0, Math.min(C.length - 1, Math.round(p.logical) + R0));
   if (drawMode === 'h') {
     const l = { kind: 'h', p1: price }; drawLine(l); userLines.push(l);
@@ -2210,10 +2285,11 @@ function setTitle() {
   $('title').textContent = `${blind ? '🙈 블라인드' : `${coin}/USDT`} ${TF.name}봉 ${mode === 'fut' ? '선물' : '현물'} 매매 연습`;
 }
 function setStatus() {
-  const real = cache[`${coin}-${tf}`] && cache[`${coin}-${tf}`].real;
+  const cc = cache[`${coin}-${tf}`] || {}, real = cc.real;
   $('status').textContent = !real ? '⚠ 거래소 데이터를 불러오지 못해 가상 샘플 데이터로 실행 중'
     : blind ? '날짜·가격대를 가린 상태입니다 (결과 리포트에서 공개)'
-    : `Binance ${coin}USDT ${TF.name}봉 · ${RAW.length.toLocaleString()}봉 (${fmtReal(RAW[0].time).slice(0, 10)} ~ ${fmtReal(RAW[RAW.length - 1].time).slice(0, 10)}) · 시간은 KST`;
+    : `Binance ${coin}USDT ${TF.name}봉 · ${RAW.length.toLocaleString()}봉 (${fmtReal(RAW[0].time).slice(0, 10)} ~ ${fmtReal(RAW[RAW.length - 1].time).slice(0, 10)}) · 시간은 KST`
+      + (cc.offline ? ' · 📴 오프라인 — 저장된 데이터로 실행' : cc.stored ? ' · 💾 기기 저장' : '');
   $('btnBlind').classList.toggle('on', blind);
   $('startDate').disabled = blind; $('btnStart').disabled = blind;
 }
@@ -2248,13 +2324,38 @@ $('btnClose').onclick = () => act('close');
 // keepTime: 주기·코인을 바꿀 때 보던 시점 근처에서 이어서 시작 / restore: 저장된 연습 이어하기
 // 코인·주기 데이터 받기 (한 번 받은 건 메모리에 보관)
 async function getData(c, t) {
-  const key = `${c}-${t}`;
+  const key = `${c}-${t}`, T = TFS[t];
   if (!cache[key]) {
     $('tf').disabled = $('coin').disabled = true;
-    $('status').textContent = `${c} ${TFS[t].name}봉 데이터 불러오는 중…`;
-    const res = await fetchBinance(`${c}USDT`, t, TFS[t].pages);
-    cache[key] = res && res.data.length > 500 ? { data: res.data, real: true } : { data: sampleData(TFS[t].sec), real: false };
-    $('tf').disabled = $('coin').disabled = false;
+    try {
+      // 1) 기기에 저장된 데이터가 있으면 그것 + 새 봉만 받기
+      const st = await idb.get(key);
+      let data = st && st.n > 500 ? unpackBars(st) : null, offline = false, added = 0;
+      if (data) {
+        const last = data[data.length - 1].time, gap = (Date.now() / 1000 + KST - last) / T.sec;
+        if (gap > 50000) data = null;   // 너무 오래돼서 새로 받는 편이 빠름
+        else {
+          $('status').textContent = `${c} ${T.name}봉 · 저장된 데이터 불러옴, 새 봉 확인 중…`;
+          const nw = await fetchNewer(`${c}USDT`, t, last);
+          if (nw) {
+            const fresh = nw.filter(b => b.time > last);
+            added = fresh.length;
+            if (added) data = data.concat(fresh);
+            if (data.length > T.pages * 1000) data = data.slice(data.length - T.pages * 1000);
+          } else offline = true;
+        }
+      }
+      // 2) 저장된 게 없으면 처음부터 전부 받기
+      if (!data) {
+        $('status').textContent = `${c} ${T.name}봉 데이터 불러오는 중…`;
+        const res = await fetchBinance(`${c}USDT`, t, T.pages);
+        if (res && res.data.length > 500) { data = res.data; added = data.length; }
+      }
+      if (data) {
+        cache[key] = { data, real: true, stored: !!st, offline };
+        if (added) idb.set(key, packBars(data));   // 기다리지 않고 저장
+      } else cache[key] = { data: sampleData(T.sec), real: false };
+    } finally { $('tf').disabled = $('coin').disabled = false; }
   }
   return cache[key];
 }
