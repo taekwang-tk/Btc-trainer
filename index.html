@@ -857,8 +857,12 @@ function step(n = 1) {
     logEq();
     if (halt) { stopAuto(); break; }
   }
-  updateUI(); legend(cur);
+  // 자동 진행 중에는 화면 글자·목록 갱신을 1초에 3번 정도로 줄임 (차트는 매 봉 갱신) — 아이패드에서 탭이 먹히도록
+  const now = performance.now();
+  if (!timer || now - uiAt > 330) { uiAt = now; updateUI(); }
+  legend(cur);
 }
+let uiAt = 0;
 // 선물 펀딩비: 이번 봉 사이에 펀딩 시각(UTC 0·8·16시)이 지나가면 포지션 가치 × 0.01%를 증거금에서 정산 (롱 지급, 숏 수령)
 function applyFunding() {
   const p = acct.pos; if (mode !== 'fut' || !p || cur < 1) return;
@@ -867,12 +871,28 @@ function applyFunding() {
   const fee = n * FUND_RATE * p.qty * C[cur].open * p.side;
   p.margin -= fee; acct.funding = (acct.funding || 0) + fee;
 }
-function stopAuto() { clearInterval(timer); timer = null; $('btnAuto').classList.remove('on'); $('mAuto').classList.remove('on'); }
+function stopAuto() { const was = timer; clearTimeout(timer); timer = null; if (was && acct && C[cur]) updateUI(); $('btnAuto').classList.remove('on'); $('mAuto').classList.remove('on'); }
 function toggleAuto() {
   if (timer) return stopAuto();
   $('btnAuto').classList.add('on'); $('mAuto').classList.add('on');
-  timer = setInterval(() => step(1), +$('speed').value);
+  autoCost = 0; autoNext();
 }
+// 자동 진행: 한 봉 처리가 끝난 뒤 다음 봉을 예약 (처리 시간의 2배 이상 쉬어서 탭·클릭을 받을 틈을 남김)
+// 손가락(또는 마우스)이 화면에 닿아 있는 동안과 뗀 직후 잠깐은 진행을 멈춰, 누르던 버튼이 바뀌지 않게 함
+let autoCost = 0, touchIds = new Set(), touchUntil = 0;
+function autoNext() {
+  timer = setTimeout(() => {
+    if (!timer) return;
+    if (touchIds.size || performance.now() < touchUntil) return autoNext();
+    const t0 = performance.now();
+    step(1);
+    if (!timer) return;
+    autoCost = autoCost * 0.7 + (performance.now() - t0) * 0.3;
+    autoNext();
+  }, Math.max(+$('speed').value, autoCost * 2));
+}
+document.addEventListener('pointerdown', e => touchIds.add(e.pointerId), true);
+['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, e => { touchIds.delete(e.pointerId); touchUntil = performance.now() + 350; }, true));
 $('speed').onchange = () => { if (timer) { stopAuto(); toggleAuto(); } };
 
 // ───────────── 매매 ─────────────
@@ -1564,6 +1584,7 @@ function makeFold(name, key) {
     body.style.display = open ? 'block' : 'none';
     head.setAttribute('aria-expanded', open);
     store.set(key, open);
+    if (open && name === 'trades' && acct && C[cur]) renderTrades();
   };
   head.onclick = () => set(!card.classList.contains('open'));
   head.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); head.onclick(); } };
@@ -1598,6 +1619,7 @@ function renderTradesSum() {
 }
 function renderTrades() {
   renderTradesSum();
+  if (!$('tradesCard').classList.contains('open')) return;   // 접혀 있으면 목록은 펼칠 때 그림
   if (!trades.length) { $('trades').innerHTML = '<span class="muted">아직 매매가 없습니다. 차트를 보고 매수/매도해 보세요.</span>'; return; }
   $('trades').innerHTML = trades.slice().reverse().map((t, k) => {
     const e = t.eval, h = hindsight(t), idx = trades.length - 1 - k;
