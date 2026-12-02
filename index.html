@@ -101,10 +101,12 @@
   #htfBox{position:absolute;top:6px;left:8px;width:250px;height:150px;z-index:10;pointer-events:none;display:none;
     background:rgba(15,18,24,.9);border:1px solid var(--line);border-radius:8px;overflow:hidden}
   #htfBox .cap{position:absolute;top:3px;left:8px;font-size:11px;color:var(--muted);z-index:4}
+  #htfSel{pointer-events:auto;font-size:11px;padding:1px 2px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:4px;min-height:0;width:auto}
   #htfChart{position:absolute;inset:0}
   .rv tr.click{cursor:pointer} .rv tr.click:hover td{background:var(--panel2)}
   .trade .top .jump{cursor:pointer;text-decoration:underline dotted}
   @media (max-width:600px){ #htfBox{width:180px;height:110px} }
+  @media (pointer:coarse){ #htfSel{font-size:16px;padding:0 2px} }   /* iOS 확대 방지 */
   .sig{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed var(--line)}
   .sig:last-child{border-bottom:0}
   .trade{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px;background:var(--panel2)}
@@ -229,7 +231,7 @@
     <div class="charts">
 
       <div id="mainChart"></div>
-      <div id="htfBox"><div class="cap" id="htfCap"></div><div id="htfChart"></div></div>
+      <div id="htfBox"><div class="cap"><select id="htfSel" title="작은 차트의 봉 주기 선택"></select> · MA20</div><div id="htfChart"></div></div>
       <div class="rsi-title" id="lowerTitle"></div>
       <div id="rsiChart"></div>
       <div class="rsi-title" id="macdTitle"></div>
@@ -470,7 +472,7 @@ async function fetchBinance(symbol, interval, pages) {
       [first, ...ok].flat().forEach(r => map.set(r[0], r));   // 겹치는 봉 제거
       const now = Date.now();
       const all = [...map.values()].sort((a, b) => a[0] - b[0]);
-      return { src: 'Binance', data: all.filter(r => r[6] < now).map(r => ({
+      return { src: 'Binance', partial: failAt < ends.length, data: all.filter(r => r[6] < now).map(r => ({
         time: Math.floor(r[0] / 1000) + KST, open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[5] })) };
     } catch (e) { console.warn('fetch fail', h, e); }
   }
@@ -693,8 +695,17 @@ const htfC = LC.createChart($('htfChart'), {
 const sHC = htfC.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350', lastValueVisible: false, priceLineVisible: false });
 const sHMA = htfC.addLineSeries({ color: '#f5c542', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
 let hb = [];
-// 바이낸스와 같은 기준(UTC)으로 묶음. 주봉은 월요일 시작
-const hKeyOf = t => { const s = HTF[tf][0], u = t - KST; return s === 604800 ? Math.floor((u - 4 * 86400) / s) : Math.floor(u / s); };
+// 작은 차트 봉 주기 — 지금 봉보다 큰 것 중에서 고름 (봉 주기별로 마지막 선택 기억, 'M' = 1달)
+const HTF_OPTS = [[3600, '1시간'], [14400, '4시간'], [86400, '1일'], [604800, '1주'], ['M', '1달']];
+let htfPick = {};
+const htfOpts = () => HTF_OPTS.filter(([s]) => s === 'M' || s > TFS[tf].sec);
+const htfSec = () => { const p = htfPick[tf]; return htfOpts().some(([s]) => s === p) ? p : HTF[tf][0]; };
+// 바이낸스와 같은 기준(UTC)으로 묶음. 주봉은 월요일 시작, 월봉은 달력 기준
+const hKeyOf = t => {
+  const s = htfSec(), u = t - KST;
+  if (s === 'M') { const d = new Date(u * 1000); return d.getUTCFullYear() * 12 + d.getUTCMonth(); }
+  return s === 604800 ? Math.floor((u - 4 * 86400) / s) : Math.floor(u / s);
+};
 function htfAdd(i) {
   const c = C[i], k = hKeyOf(c.time), b = hb[hb.length - 1];
   if (b && b.k === k) { b.high = Math.max(b.high, c.high); b.low = Math.min(b.low, c.low); b.close = c.close; }
@@ -706,12 +717,17 @@ function htfFull() {
   $('htfBox').style.display = showHTF ? 'block' : 'none';
   $('btnHTF').classList.toggle('on', showHTF);
   if (!showHTF || !C[cur]) return;
-  hb = []; for (let i = R0; i <= cur; i++) htfAdd(i);
-  if (R0 > 0 && hb.length > 21) hb.shift();   // 잘려서 시작한 첫 묶음은 버림
+  // 상위 봉 약 90개(MA20 계산분 포함)를 만들 만큼 지난 봉부터 묶음 — 묶음 중간에서 시작하지 않게 경계로 맞춤
+  const s = htfSec(), per = Math.ceil((s === 'M' ? 31 * 86400 : s) / TFS[tf].sec);
+  let from = Math.max(0, cur - 90 * per);
+  while (from > 0 && from < cur && hKeyOf(C[from].time) === hKeyOf(C[from - 1].time)) from++;
+  hb = []; for (let i = from; i <= cur; i++) htfAdd(i);
   sHC.setData(hb.map(hBar)); sHMA.setData(hb.map((_, j) => hMA(j)));
   htfC.timeScale().setVisibleLogicalRange({ from: hb.length - 45, to: hb.length + 1 });
-  $('htfCap').textContent = `${HTF[tf][1]}봉 · MA20`;
+  const sel = $('htfSel');
+  sel.innerHTML = htfOpts().map(([v, n]) => `<option value="${v}"${v === s ? ' selected' : ''}>${n}봉</option>`).join('');
 }
+$('htfSel').onchange = e => { const v = e.target.value; htfPick[tf] = v === 'M' ? 'M' : +v; htfFull(); savePrefs(); };
 function htfPush(i) {
   if (!showHTF || !hb.length) return;
   htfAdd(i);
@@ -879,11 +895,13 @@ function toggleAuto() {
 }
 // 자동 진행: 한 봉 처리가 끝난 뒤 다음 봉을 예약 (처리 시간의 2배 이상 쉬어서 탭·클릭을 받을 틈을 남김)
 // 손가락(또는 마우스)이 화면에 닿아 있는 동안과 뗀 직후 잠깐은 진행을 멈춰, 누르던 버튼이 바뀌지 않게 함
-let autoCost = 0, touchIds = new Set(), touchUntil = 0;
+let autoCost = 0, touchIds = new Map(), touchUntil = 0;
+// 손을 뗀 신호를 놓쳐도(앱 전환 등) 자동 진행이 영영 멈추지 않도록, 6초 넘게 눌린 기록은 무시
+const touching = () => { const now = performance.now(); for (const [id, t] of touchIds) if (now - t > 6000) touchIds.delete(id); return touchIds.size > 0; };
 function autoNext() {
   timer = setTimeout(() => {
     if (!timer) return;
-    if (touchIds.size || performance.now() < touchUntil) return autoNext();
+    if (touching() || performance.now() < touchUntil) return autoNext();
     const t0 = performance.now();
     step(1);
     if (!timer) return;
@@ -891,7 +909,8 @@ function autoNext() {
     autoNext();
   }, Math.max(+$('speed').value, autoCost * 2));
 }
-document.addEventListener('pointerdown', e => touchIds.add(e.pointerId), true);
+document.addEventListener('pointerdown', e => touchIds.set(e.pointerId, performance.now()), true);
+document.addEventListener('visibilitychange', () => touchIds.clear());
 ['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, e => { touchIds.delete(e.pointerId); touchUntil = performance.now() + 350; }, true));
 $('speed').onchange = () => { if (timer) { stopAuto(); toggleAuto(); } };
 
@@ -2235,7 +2254,7 @@ $('btnBlind').onclick = () => {
 };
 $('btnBB').onclick = () => { showBB = !showBB; applyView(); legend(cur); savePrefs(); };
 $('lower').onchange = () => { lower = $('lower').value; applyView(); legend(cur); savePrefs(); };
-const savePrefs = () => store.set(K_PREF, { bb: showBB, lower, risk: riskPct, htf: showHTF });
+const savePrefs = () => store.set(K_PREF, { bb: showBB, lower, risk: riskPct, htf: showHTF, htfPick });
 $('btnHTF').onclick = () => { showHTF = !showHTF; htfFull(); savePrefs(); };
 $('btnReview').onclick = showReview;
 document.querySelectorAll('#riskBtns button').forEach(b => b.onclick = () => {
@@ -2352,30 +2371,31 @@ async function getData(c, t) {
     try {
       // 1) 기기에 저장된 데이터가 있으면 그것 + 새 봉만 받기
       const st = await idb.get(key);
-      let data = st && st.n > 500 ? unpackBars(st) : null, offline = false, added = 0;
-      if (data) {
-        const last = data[data.length - 1].time, gap = (Date.now() / 1000 + KST - last) / T.sec;
-        if (gap > 50000) data = null;   // 너무 오래돼서 새로 받는 편이 빠름
-        else {
-          $('status').textContent = `${c} ${T.name}봉 · 저장된 데이터 불러옴, 새 봉 확인 중…`;
-          const nw = await fetchNewer(`${c}USDT`, t, last);
-          if (nw) {
-            const fresh = nw.filter(b => b.time > last);
-            added = fresh.length;
-            if (added) data = data.concat(fresh);
-            if (data.length > T.pages * 1000) data = data.slice(data.length - T.pages * 1000);
-          } else offline = true;
-        }
+      const stored = st && st.n > 500 ? unpackBars(st) : null;
+      let data = null, offline = false, added = 0, partial = false;
+      // (지난번에 앞쪽 구간을 다 못 받았거나 너무 오래된 데이터면 전부 새로 받음)
+      if (stored && !st.partial && (Date.now() / 1000 + KST - stored[stored.length - 1].time) / T.sec <= 50000) {
+        const last = stored[stored.length - 1].time;
+        $('status').textContent = `${c} ${T.name}봉 · 저장된 데이터 불러옴, 새 봉 확인 중…`;
+        const nw = await fetchNewer(`${c}USDT`, t, last);
+        data = stored;
+        if (nw) {
+          const fresh = nw.filter(b => b.time > last);
+          added = fresh.length;
+          if (added) data = data.concat(fresh);
+          if (data.length > T.pages * 1000) data = data.slice(data.length - T.pages * 1000);
+        } else offline = true;
       }
-      // 2) 저장된 게 없으면 처음부터 전부 받기
+      // 2) 저장된 게 없으면 처음부터 전부 받기 (실패하면 저장된 데이터라도 사용)
       if (!data) {
         $('status').textContent = `${c} ${T.name}봉 데이터 불러오는 중…`;
         const res = await fetchBinance(`${c}USDT`, t, T.pages);
-        if (res && res.data.length > 500) { data = res.data; added = data.length; }
+        if (res && res.data.length > 500) { data = res.data; added = data.length; partial = res.partial; }
+        else if (stored) { data = stored; offline = true; }
       }
       if (data) {
-        cache[key] = { data, real: true, stored: !!st, offline };
-        if (added) idb.set(key, packBars(data));   // 기다리지 않고 저장
+        cache[key] = { data, real: true, stored: !!stored, offline };
+        if (added) idb.set(key, { ...packBars(data), partial });   // 기다리지 않고 저장
       } else cache[key] = { data: sampleData(T.sec), real: false };
     } finally { $('tf').disabled = $('coin').disabled = false; }
   }
@@ -2407,7 +2427,7 @@ async function loadTF(newTf, keepTime, restore = null) {
 // 지난번 설정·진행 상황 불러오기
 (() => {
   const p = store.get(K_PREF);
-  if (p) { showBB = !!p.bb; lower = ['macd', 'both'].includes(p.lower) ? p.lower : 'rsi'; riskPct = [0.5, 1, 2].includes(p.risk) ? p.risk : 0; showHTF = p.htf !== false; }
+  if (p) { showBB = !!p.bb; lower = ['macd', 'both'].includes(p.lower) ? p.lower : 'rsi'; riskPct = [0.5, 1, 2].includes(p.risk) ? p.risk : 0; showHTF = p.htf !== false; if (p.htfPick && typeof p.htfPick === 'object') htfPick = p.htfPick; }
   const s = store.get(K_STATE);
   if (s && TFS[s.tf] && s.coin) {
     coin = s.coin; blind = !!s.blind;
