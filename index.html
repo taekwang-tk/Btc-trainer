@@ -129,6 +129,7 @@
   .htable th,.htable td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right}
   .htable th:first-child,.htable td:first-child,.htable th:nth-child(2),.htable td:nth-child(2){text-align:left}
   .htable th{color:var(--muted);font-weight:600}
+  .htable.an th:nth-child(2),.htable.an td:nth-child(2){text-align:right} .htable tr.gh td{text-align:left;color:var(--accent);padding-top:10px}
   .chartbox{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0}
   .chartbox .cap{font-size:12px;color:var(--muted);margin-bottom:4px}
   .mbtns2{display:flex;justify-content:space-between;gap:8px;margin-top:14px;flex-wrap:wrap}
@@ -226,6 +227,7 @@
       <button id="btnReport">📊 리포트</button>
       <button id="btnReview">🔍 복기</button>
       <button id="btnHistory" title="내 기록">📈 <span class="lt">내 </span>기록</button>
+      <button id="btnQuiz" title="다음 봉이 오를지 내릴지 빠르게 맞히는 감각 훈련">🎯<span class="lt"> 퀴즈</span></button>
     </div>
     <div id="legend"></div>
     <div class="charts">
@@ -275,6 +277,7 @@
         <label style="display:inline-flex;align-items:center;gap:3px" title="1차 익절 후 남은 물량의 손절가를 진입가(수수료 포함)로 올립니다"><input id="beChk" type="checkbox" checked style="width:auto"> 1차 후 본절</label>
       </div>
       <div class="orow" id="rrInfo" style="font-size:12px"></div>
+      <div class="orow" id="ruleRow" style="font-size:12px;flex-wrap:wrap"><span id="ruleInfo"></span><button id="btnRules" title="하루 손실 한도·진입 횟수·손절 필수 같은 내 매매 규칙">📏 내 규칙</button></div>
       <div class="orow">
         리스크 <span class="seg" id="riskBtns"><button data-k="0" class="on">끔</button><button data-k="0.5">0.5%</button><button data-k="1">1%</button><button data-k="2">2%</button></span>
         <span id="riskInfo"></span>
@@ -781,10 +784,12 @@ function setMarkers() {
   sCandle.setMarkers(ms.sort((a, b) => a.time - b.time));
 }
 // 차트 위 진입가/평단/청산가/손절·익절/지정가 가로선
-let posLines = [];
+let posLines = [], posMeta = [];
 function updatePosLines() {
-  posLines.forEach(l => sCandle.removePriceLine(l)); posLines = [];
-  const add = (price, color, title, style = 2) => posLines.push(sCandle.createPriceLine({ price, color, lineStyle: style, lineWidth: 1, title }));
+  if (lineDrag) return;   // 선을 끄는 중에는 다시 그리지 않음
+  posLines.forEach(l => sCandle.removePriceLine(l)); posLines = []; posMeta = [];
+  // meta가 있는 선은 차트에서 끌어서 옮길 수 있음 (손절·익절·1차 익절·주문가·감시가)
+  const add = (price, color, title, style = 2, meta = null) => { posLines.push(sCandle.createPriceLine({ price, color, lineStyle: style, lineWidth: meta ? 2 : 1, title: meta ? title + ' ↕' : title })); posMeta.push(meta && { ...meta, price, title }); };
   if (mode === 'fut' && acct.pos) {
     add(acct.pos.entry, '#4aa3ff', `${acct.pos.side > 0 ? '롱' : '숏'} 진입`);
     add(liqPrice(acct.pos), '#f5c542', '청산가', 0);
@@ -793,15 +798,86 @@ function updatePosLines() {
   }
   if (acct.stops && posBase()) {
     const s = acct.stops, L = posBase().side > 0, st = effStop(s, L);
-    if (st) add(st.px, st.kind === 'be' ? '#cfd3dc' : '#ef5350', { sl: '손절', trail: '추적 손절', be: '본절' }[st.kind], 1);
-    if (s.tp1 && !s.tp1Done) add(s.tp1, '#26a69a', '1차 익절', 3);
-    if (s.tp) add(s.tp, '#26a69a', '익절', 1);
+    if (st) add(st.px, st.kind === 'be' ? '#cfd3dc' : '#ef5350', { sl: '손절', trail: '추적 손절', be: '본절' }[st.kind], 1, st.kind === 'trail' ? null : { k: 'sl' });
+    if (s.tp1 && !s.tp1Done) add(s.tp1, '#26a69a', '1차 익절', 3, { k: 'tp1' });
+    if (s.tp) add(s.tp, '#26a69a', '익절', 1, { k: 'tp' });
   }
   orders.forEach(o => {
-    if (o.stop && !o.armed) add(o.trig, '#c792ea', `${KIND[o.kind]} 감시`, 1);
-    if (o.px && (!o.stop || o.px !== o.trig || o.armed)) add(o.px, '#cfd3dc', `${KIND[o.kind]} ${o.stop && !o.armed ? '조건' : '대기'}`, 3);
+    if (o.stop && !o.armed) add(o.trig, '#c792ea', `${KIND[o.kind]} 감시`, 1, { k: 'trig', id: o.id });
+    if (o.px && (!o.stop || o.px !== o.trig || o.armed)) add(o.px, '#cfd3dc', `${KIND[o.kind]} ${o.stop && !o.armed ? '조건' : '대기'}`, 3, { k: 'px', id: o.id });
   });
 }
+// ── 차트의 손절·익절·주문 선을 손가락(마우스)으로 끌어서 옮기기 ──
+let lineDrag = null;
+function lineAt(y, tol) {
+  let best = null;
+  posMeta.forEach((m, i) => {
+    if (!m) return;
+    const py = sCandle.priceToCoordinate(m.price);
+    if (py == null) return;
+    const d = Math.abs(py - y);
+    if (d <= tol && (!best || d < best.d)) best = { i, m, d };
+  });
+  return best;
+}
+function applyLineDrag(m, px) {
+  const close = C[cur].close, b = posBase(), s = acct.stops;
+  const pct = e => +(Math.abs(px - e) / e * 100).toFixed(2);
+  if (m.k === 'sl' || m.k === 'tp' || m.k === 'tp1') {
+    if (!b || !s) return false;
+    const L = b.side > 0, below = px < close;
+    if (m.k === 'sl' && (L ? !below : below)) { toast(`손절가는 현재가(${fmtPx(close)})보다 ${L ? '아래' : '위'}여야 합니다.`); return false; }
+    if (m.k !== 'sl' && (L ? below : !below)) { toast(`익절가는 현재가(${fmtPx(close)})보다 ${L ? '위' : '아래'}여야 합니다.`); return false; }
+    if (m.k === 'sl') { s.sl = px; s.slPct = pct(b.entry); s.beSet = false; if (acct.rSl == null) acct.rSl = s.slPct; }
+    else if (m.k === 'tp') { s.tp = px; s.tpPct = pct(b.entry); }
+    else { s.tp1 = px; s.tp1Pct = pct(b.entry); }
+    if (s.tp && s.tp1 && !s.tp1Done && (L ? s.tp1 >= s.tp : s.tp1 <= s.tp)) toast('⚠ 1차 익절가가 익절가보다 멀어서 1차 익절보다 익절이 먼저 될 수 있습니다.');
+    else toast(`${{ sl: '손절', tp: '익절', tp1: '1차 익절' }[m.k]}가를 ${fmtPx(px)}로 옮겼습니다 (평단 대비 ${fmtP((px / b.entry - 1) * 100)}).`);
+    return true;
+  }
+  const o = orders.find(x => x.id === m.id); if (!o) return false;
+  if (m.k === 'trig') {
+    o.trig = px; o.ready = o.dir > 0 ? close < px : close > px;
+    toast(`감시가를 ${fmtPx(px)}로 옮겼습니다 — ${DIR_TXT[o.dir]} 시 발동${o.ready ? '' : ' (가격이 먼저 반대편으로 넘어가야 활성화)'}`);
+  } else {
+    o.px = px;
+    const now = isBuyKind(o.kind) ? px >= close : px <= close;
+    toast(`주문가를 ${fmtPx(px)}로 옮겼습니다.${now && !o.stop ? ' 현재가보다 유리하지 않은 가격이라 다음 봉에서 바로 체결될 수 있습니다.' : ''}`);
+  }
+  return true;
+}
+$('mainChart').addEventListener('pointerdown', e => {
+  if (drawMode || !acct || !C[cur] || !posMeta.some(Boolean)) return;
+  const r = $('mainChart').getBoundingClientRect();
+  const hit = lineAt(e.clientY - r.top, e.pointerType === 'touch' ? 18 : 8);
+  if (!hit) return;
+  lineDrag = { ...hit, y0: e.clientY, price: hit.m.price, moved: false, id: e.pointerId };
+  main.applyOptions({ handleScroll: false, handleScale: false });
+  e.preventDefault(); e.stopPropagation();
+}, true);
+function lineDragMove(clientY) {
+  if (Math.abs(clientY - lineDrag.y0) > 3) lineDrag.moved = true;
+  if (!lineDrag.moved) return;
+  const r = $('mainChart').getBoundingClientRect(), p = sCandle.coordinateToPrice(clientY - r.top);
+  if (p == null || !(p > 0)) return;
+  lineDrag.price = +p.toFixed(PD);
+  posLines[lineDrag.i].applyOptions({ price: lineDrag.price, title: `${lineDrag.m.title} ${fmtPx(lineDrag.price)}` });
+}
+function endLineDrag(commit) {
+  const d = lineDrag; if (!d) return;
+  lineDrag = null;
+  main.applyOptions({ handleScroll: base.handleScroll, handleScale: base.handleScale });
+  if (d.moved && commit) { applyLineDrag(d.m, d.price); scheduleSave(); }
+  else if (!d.moved && commit) toast('선을 위아래로 끌어서 가격을 옮길 수 있습니다.');
+  updateUI();
+}
+window.addEventListener('pointermove', e => { if (lineDrag && e.pointerId === lineDrag.id && e.pointerType !== 'touch') lineDragMove(e.clientY); });
+window.addEventListener('pointerup', e => { if (lineDrag && e.pointerId === lineDrag.id && e.pointerType !== 'touch') endLineDrag(true); });
+window.addEventListener('pointercancel', e => { if (lineDrag && e.pointerId === lineDrag.id && e.pointerType !== 'touch') endLineDrag(false); });
+// 터치는 터치 이벤트로 따라감 — 끄는 동안 페이지가 스크롤되지 않게 막음 (iPad)
+$('mainChart').addEventListener('touchmove', e => { if (!lineDrag) return; e.preventDefault(); lineDragMove(e.touches[0].clientY); }, { passive: false });
+window.addEventListener('touchend', e => { if (lineDrag && !e.touches.length) endLineDrag(true); });
+window.addEventListener('touchcancel', () => endLineDrag(false));
 const tIndex = new Map();
 function legend(i) {
   if (i == null || !C[i]) return;
@@ -977,7 +1053,8 @@ function checkLiq() {
   const t = { type: 'liq', i: cur, ts: C[cur].time, x: closeT(cur), openX: acct.openX, price: lp, qty: p.qty, amount: 0, lev: p.lev, side: p.side, ptags: (acct.ptags || []).slice(), openT: acct.openT,
     result: { pnl: -p.margin, pct: -100, move: p.side * (lp / p.entry - 1) * 100, entry: p.entry } };
   if (acct.rSl) t.R = +((-100 / p.lev) / acct.rSl).toFixed(2);
-  acct.ptags = []; acct.openT = acct.openX = null; acct.rSl = null;
+  if (acct.pviol) t.pviol = true;
+  acct.ptags = []; acct.openT = acct.openX = null; acct.rSl = null; acct.pviol = false;
   t.eval = { score: -3, label: '강제 청산', g: 'g-bad', pts: [
     { s: -3, txt: `${p.side > 0 ? '롱' : '숏'} ${p.lev}배 포지션이 청산가 ${fmtPx(lp)}에 닿아 강제 청산됐습니다. 증거금 ${fmtN(p.margin)} USDT 전액 손실.` },
     { s: 0, txt: `진입가 대비 ${fmtP(t.result.move)} 움직임만으로 청산됐습니다. 레버리지를 낮추거나, 청산가 전에 손절하는 규칙을 정하세요.` }] };
@@ -1193,6 +1270,8 @@ function act(kind) {
     risk = { pct: riskPct, sl };
     r = riskSize(sl, +$('lev').value).r;
   }
+  curViol = null;
+  if (isEntryOrder(kind)) { const v = ruleCheck(); if (v === false) return; curViol = v.length ? v : null; }
   if (orderType === 'limit') return placeLimit(kind, risk);
   if (orderType === 'stop') return placeStop(kind, risk);
   if (isEntryOrder(kind)) pendingNote = { ...takeNote(), risk };
@@ -1202,8 +1281,61 @@ function act(kind) {
 // 진입 근거(태그)·메모를 읽고 입력칸을 비움
 function takeNote() {
   const n = { tags: [...selTags], memo: $('memo').value.trim() };
+  if (curViol) { n.viol = curViol; curViol = null; }   // 이 진입이 어긴 내 규칙
   selTags.clear(); $('memo').value = ''; renderTagBtns();
   return n;
+}
+// ── 📏 내 매매 규칙: 하루(차트 기준 날짜) 손실 한도 · 하루 진입 횟수 · 손절 필수 — 어기려 하면 경고하고 기록에 남김 ──
+let rules = { on: false, dayLoss: 3, dayN: 5, needSL: true }, curViol = null;
+const VIOL_TXT = () => ({ nosl: '손절 없이 진입', loss: `하루 손실 한도(-${rules.dayLoss}%) 도달 후 진입`, count: `하루 진입 ${rules.dayN}회 초과` });
+// 오늘(지금 봉이 속한 날, KST) 손익률과 진입 횟수 — 기준은 그날 첫 봉 직전의 총자산
+function dayInfo() {
+  const d = Math.floor(C[cur].time / 86400), d0 = d * 86400;
+  let base = INITIAL;
+  for (const [t, v] of acct.curve || []) { if (t <= d0) base = v; else break; }
+  const n = trades.filter(t => isEntryType(t.type) && Math.floor((t.ts != null ? t.ts : C[t.i].time) / 86400) === d).length;
+  return { pct: (totalEq() / base - 1) * 100, n };
+}
+// 진입 전에 확인 — 위반 목록([]=문제 없음) 또는 false(사용자가 진입 취소)
+function ruleCheck() {
+  if (!rules.on || !acct || !C[cur]) return [];
+  const v = [], di = dayInfo(), s = acct.stops;
+  const hasSL = readPct('slPct') || readPct('trPct') || (s && posBase() && (s.sl || s.trailSl));
+  if (rules.needSL && !hasSL) v.push('nosl');
+  if (rules.dayLoss > 0 && di.pct <= -rules.dayLoss) v.push('loss');
+  if (rules.dayN > 0 && di.n >= rules.dayN) v.push('count');
+  if (!v.length) return [];
+  const T = VIOL_TXT();
+  return confirm(`📏 내 규칙 위반\n${v.map(k => '· ' + T[k]).join('\n')}\n\n그래도 진입할까요? (위반으로 기록되고 리포트에서 따로 집계됩니다)`) ? v : false;
+}
+function renderRules() {
+  const el = $('ruleInfo'); if (!el) return;
+  if (!rules.on || !acct || !C[cur]) { el.innerHTML = '<span class="muted">규칙을 정해 두면 어길 때 경고해 줍니다</span>'; return; }
+  const di = dayInfo(), parts = [];
+  if (rules.dayLoss > 0) { const near = di.pct <= -rules.dayLoss ? 'neg' : di.pct <= -rules.dayLoss * 0.7 ? 'mid' : ''; parts.push(`오늘 <span class="${near || cls(di.pct)}"${near === 'mid' ? ' style="color:var(--mid)"' : ''}>${fmtP(di.pct)}</span> <span class="muted">/ 한도 -${rules.dayLoss}%</span>`); }
+  if (rules.dayN > 0) parts.push(`진입 <b class="${di.n >= rules.dayN ? 'neg' : ''}">${di.n}</b><span class="muted">/${rules.dayN}회</span>`);
+  if (rules.needSL) parts.push('<span class="muted">손절 필수</span>');
+  const nv = trades.filter(t => t.viol).length;
+  if (nv) parts.push(`<span class="neg">위반 ${nv}회</span>`);
+  el.innerHTML = '📏 ' + parts.join(' · ');
+}
+function showRules() {
+  $('modalBox').innerHTML = `<h2>📏 내 매매 규칙</h2>
+    <p class="muted" style="font-size:13px">정해 둔 규칙을 어기며 진입하려 하면 한 번 더 묻고, 그래도 진입하면 '위반'으로 기록합니다. 리포트에서 규칙을 지킨 매매와 어긴 매매의 성적을 비교해 보여 줍니다. (하루 = 차트의 날짜 기준, 한국시간)</p>
+    <div class="kv" style="align-items:center">
+      <span>규칙 사용</span><span><label><input id="rOn" type="checkbox" style="width:auto" ${rules.on ? 'checked' : ''}> 켜기</label></span>
+      <span>하루 최대 손실</span><span><input id="rLoss" type="number" min="0" step="0.5" inputmode="decimal" style="width:80px" value="${rules.dayLoss || ''}" placeholder="없음">% <span class="muted">(그날 시작 자산 대비)</span></span>
+      <span>하루 최대 진입</span><span><input id="rN" type="number" min="0" step="1" inputmode="numeric" style="width:80px" value="${rules.dayN || ''}" placeholder="없음">회</span>
+      <span>손절 필수</span><span><label><input id="rSL" type="checkbox" style="width:auto" ${rules.needSL ? 'checked' : ''}> 손절(또는 추적) %를 넣어야 진입</label></span>
+    </div>
+    <div class="mbtns2"><span></span><span><button id="rCancel">취소</button> <button class="primary" id="rSave">저장</button></span></div>`;
+  $('modal').style.display = 'flex';
+  $('rCancel').onclick = closeModal;
+  $('rSave').onclick = () => {
+    rules = { on: $('rOn').checked, dayLoss: Math.max(0, parseFloat($('rLoss').value) || 0), dayN: Math.max(0, Math.floor(+$('rN').value) || 0), needSL: $('rSL').checked };
+    savePrefs(); closeModal(); renderRules();
+    toast(rules.on ? '📏 규칙을 저장했습니다. 어기려 하면 알려 드릴게요.' : '규칙을 껐습니다.');
+  };
 }
 function record(type, price, qty, amount, result, lev = null, auto = null) {
   // ts = 체결 봉 시작 시각, x = 체결 봉 마감 시각 (봉 주기를 바꿔도 이 시각으로 위치를 다시 찾음)
@@ -1212,15 +1344,17 @@ function record(type, price, qty, amount, result, lev = null, auto = null) {
   if (isEntryType(type)) {
     const n = pendingNote || { tags: [], memo: '' };
     t.tags = n.tags || []; if (n.memo) t.memo = n.memo; if (n.risk) t.risk = n.risk;
+    if (n.viol) { t.viol = n.viol; acct.pviol = true; }
     acct.ptags = [...new Set([...(acct.ptags || []), ...t.tags])];
     if (acct.openT == null) { acct.openT = C[cur].time; acct.openX = closeT(cur); }   // 이 포지션을 처음 연 봉 시각·마감 시각 (보유 기간·복기용)
   } else {
     // 청산 결과는 이 포지션을 만든 진입들의 근거 태그에 연결 (근거별 승률 계산용)
     t.ptags = (acct.ptags || []).slice();
     t.openT = acct.openT; t.openX = acct.openX;
+    if (acct.pviol) t.pviol = true;   // 규칙을 어기고 연 포지션의 청산
     // R 배수: 이번 청산 손익률(가격 기준, 수수료 포함) ÷ 처음 정한 손절 거리
     if (result && acct.rSl) t.R = +((lev ? result.pct / lev : result.pct) / acct.rSl).toFixed(2);
-    if (!posBase()) { acct.ptags = []; acct.openT = acct.openX = null; acct.rSl = null; }
+    if (!posBase()) { acct.ptags = []; acct.openT = acct.openX = null; acct.rSl = null; acct.pviol = false; }
   }
   t.eval = evaluate(t);
   trades.push(t);
@@ -1419,7 +1553,7 @@ function updateUI() {
   updatePosLines();
   renderPending();
   renderVault();
-  updateRiskInfo();
+  updateRiskInfo(); renderRules();
   // 현재 지표
   const r = RSI[cur], m20 = MA20[cur], m60 = MA60[cur], vr = C[cur].volume / VAVG[cur];
   const trend = m20 > m60 && price > m60 ? '<span class="pos">정배열 (상승)</span>' : m20 < m60 && price < m60 ? '<span class="neg">역배열 (하락)</span>' : '<span style="color:var(--mid)">혼조</span>';
@@ -1489,7 +1623,7 @@ function renderPending() {
   const s = acct.stops;
   if (s && posBase()) {
     const parts = [];
-    if (s.sl) parts.push(s.beSet ? `⚖ 본절 <b>${fmtPx(s.sl)}</b>` : `🛑 손절 <b>${fmtPx(s.sl)}</b> (-${s.slPct}%)`);
+    if (s.sl) parts.push(s.beSet ? `⚖ 본절 <b>${fmtPx(s.sl)}</b>` : `🛑 손절 <b>${fmtPx(s.sl)}</b> (${fmtP((s.sl / posBase().entry - 1) * 100 * posBase().side)})`);
     if (s.trail) parts.push(`📈 추적 <b>${fmtPx(s.trailSl)}</b> <span class="muted">(${posBase().side > 0 ? '최고' : '최저'} ${fmtPx(s.best)}에서 ${s.trail}%)</span>`);
     if (s.tp1) parts.push(s.tp1Done ? '<span class="muted">1차 익절 완료</span>' : `🎯 1차 <b>${fmtPx(s.tp1)}</b> (+${s.tp1Pct}%, 절반)`);
     if (s.tp) parts.push(`🎯 익절 <b>${fmtPx(s.tp)}</b> (+${s.tpPct}%)`);
@@ -1726,6 +1860,13 @@ function report() {
   if (s.mdd <= -20) tips.push(`중간에 자산이 최고점 대비 <b>${fmtP(s.mdd)}</b>까지 빠졌습니다. 실제 돈이라면 버티기 힘든 폭입니다. 한 번에 거는 비중이나 레버리지를 줄여 보세요.`);
   if (ret > bh) tips.push('단순 보유(B&H)보다 높은 수익을 냈습니다. 👍 매매가 가치를 더했습니다.');
   else if (trades.length) tips.push('단순 보유(B&H)보다 수익이 낮습니다. 매매 횟수를 줄이고 확실한 자리만 노려보세요.');
+  {
+    const vx = sells.filter(t => t.pviol), ox = sells.filter(t => !t.pviol);
+    if (vx.length) {
+      const sum = a => a.reduce((x, t) => x + t.result.pnl, 0);
+      tips.push(`📏 규칙을 어기고 연 포지션: ${vx.length}회 청산, 손익 <span class="${cls(sum(vx))}">${fmtN(sum(vx), 0)} USDT</span>${ox.length ? ` · 규칙을 지킨 포지션: ${ox.length}회, <span class="${cls(sum(ox))}">${fmtN(sum(ox), 0)} USDT</span>` : ''}.${sum(vx) < 0 ? ' 규칙을 어긴 매매에서 손실이 났습니다. 규칙을 지키는 것만으로도 성적이 좋아질 수 있습니다.' : ''}`);
+    }
+  }
   if (!tips.length) tips.push('매매 기록이 쌓이면 습관 분석을 보여드립니다.');
   const days = ((C[cur].time - C[startIdx].time) / 86400).toFixed(1);
   // 블라인드 모드: 리포트에서 실제 구간·가격 공개
@@ -1749,12 +1890,14 @@ function report() {
       <span>지표 기준 좋은 타점 / 위험 타점</span><span>${good} / ${bad} (전체 ${trades.length})</span>
       <span>사후 평가 좋은 결과</span><span>${hs.length ? `${hGood} / ${hs.length}` : '-'}</span>
       <span>손절가를 정한 진입</span><span>${buys.length ? `${s.withSL} / ${buys.length}` : '-'}</span>
+      ${buys.some(t => t.viol) ? `<span>📏 규칙 위반 진입</span><span class="neg">${buys.filter(t => t.viol).length}회 <span class="muted">(${Object.entries(buys.filter(t => t.viol).flatMap(t => t.viol).reduce((m, k) => (m[k] = (m[k] || 0) + 1, m), {})).map(([k, n]) => `${VIOL_TXT()[k]} ${n}`).join(' · ')})</span></span>` : ''}
       ${mode === 'fut' && acct.funding ? `<span>누적 펀딩비</span><span class="${cls(-acct.funding)}">${acct.funding > 0 ? '-' : '+'}${fmtN(Math.abs(acct.funding))} USDT (${acct.funding > 0 ? '지급' : '수령'})</span>` : ''}
     </div>
     ${reveal}
     ${curveNow().length > 2 ? `<div class="chartbox"><div class="cap"><b style="color:#4aa3ff">━ 내 자산</b> · <span>┅ 단순 보유</span> · <span style="color:#ef5350">■ 최대 낙폭 구간</span></div>${curveSvg(curveNow())}</div>` : ''}
     ${attemptsHtml()}
     <h3>💡 매매 습관 코멘트</h3><ul>${tips.map(t => `<li>${t}</li>`).join('')}</ul>
+    ${analysisHtml()}
     ${tagTable(tagStats(trades), '🏷 진입 근거별 성적 (이번 연습)')}
     <div class="mbtns2"><span><button id="mNew">🎲 새 연습 (랜덤)</button> <button id="mRetry" title="같은 코인·봉·시작 시점에서 처음부터 다시">🔁 같은 구간 다시</button></span>
       <span><button id="mReview">🔍 복기</button> <button id="mHist">📈 내 기록</button> <button class="primary" id="closeModal">닫기</button></span></div>`;
@@ -1764,6 +1907,58 @@ function report() {
   $('mReview').onclick = showReview;
   $('mNew').onclick = () => { closeModal(); newGame(randomStart()); };
   $('mRetry').onclick = () => retryGame({ coin, tf, mode, blind, from: C[startIdx].time, pf: blind ? PF : null });
+}
+// ── 🔬 성적 분석: 청산 결과를 방향·요일·시간대·보유 기간·직전 결과·규칙 준수별로 나눠 봄 (진입 시각 기준, KST) ──
+function analysisHtml() {
+  const ex = trades.filter(t => t.result && !t.hide);
+  if (ex.length < 3) return `<h3>🔬 성적 분석</h3><p class="muted" style="font-size:13px">청산이 3회 이상 쌓이면 방향·요일·시간대·보유 기간별 성적을 보여 드립니다. (지금 ${ex.length}회)</p>`;
+  const isShort = t => t.type === 'closeShort' || (t.type === 'liq' && t.side < 0);
+  const entT = t => t.openT != null ? t.openT : null;
+  const grp = (label, fn) => {
+    const m = new Map();
+    ex.forEach((t, k) => { const key = fn(t, k); if (key == null) return; if (!m.has(key)) m.set(key, []); m.get(key).push(t); });
+    return { label, rows: [...m.entries()] };
+  };
+  const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  const groups = [
+    grp('방향', t => mode === 'spot' && !t.lev ? '현물 매수→매도' : isShort(t) ? '숏' : '롱'),
+    grp('진입 요일', t => entT(t) != null ? new Date(entT(t) * 1000).getUTCDay() : null),
+  ];
+  if (TF.sec < 86400) groups.push(grp('진입 시간대', t => entT(t) != null ? Math.floor(new Date(entT(t) * 1000).getUTCHours() / 4) : null));
+  const HB = [[4 * 3600, '4시간 미만'], [86400, '4시간~1일'], [3 * 86400, '1~3일'], [7 * 86400, '3~7일'], [Infinity, '7일 이상']];
+  groups.push(grp('보유 기간', t => { const h = holdSec(t); return h == null ? null : HB.findIndex(([s]) => h < s); }));
+  groups.push(grp('직전 청산 결과', (t, k) => k === 0 ? null : ex[k - 1].result.pnl > 0 ? '직전 수익 후' : '직전 손실 후'));
+  if (ex.some(t => t.pviol)) groups.push(grp('내 규칙', t => t.pviol ? '규칙 위반 진입' : '규칙 지킨 진입'));
+  const name = (g, k) => g === '진입 요일' ? DOW[k] + '요일' : g === '진입 시간대' ? `${k * 4}~${k * 4 + 4}시` : g === '보유 기간' ? HB[k][1] : k;
+  const order = (g, rows) => g === '진입 요일' ? rows.sort((a, b) => ((a[0] + 6) % 7) - ((b[0] + 6) % 7)) : (g === '진입 시간대' || g === '보유 기간') ? rows.sort((a, b) => a[0] - b[0]) : rows;
+  const stat = arr => {
+    const w = arr.filter(t => t.result.pnl > 0).length, pnl = arr.reduce((a, t) => a + t.result.pnl, 0), Rs = arr.map(t => t.R).filter(v => v != null);
+    return { n: arr.length, win: w / arr.length * 100, pnl, R: Rs.length ? Rs.reduce((a, b) => a + b, 0) / Rs.length : null };
+  };
+  // 가장 약한 칸 / 가장 강한 칸 (3회 이상인 것 중 손익 합 기준)
+  const all = [];
+  let html = '';
+  groups.forEach(g => {
+    const rows = order(g.label, g.rows); if (!rows.length) return;
+    html += `<tr class="gh"><td colspan="5"><b>${g.label}</b></td></tr>` + rows.map(([k, arr]) => {
+      const s = stat(arr); if (s.n >= 3 && ['진입 요일', '진입 시간대', '보유 기간'].includes(g.label)) all.push({ g: g.label, k: name(g.label, k), ...s });
+      return `<tr><td>${name(g.label, k)}</td><td>${s.n}</td><td>${s.win.toFixed(0)}%</td><td class="${cls(s.pnl)}">${s.pnl > 0 ? '+' : ''}${fmtN(s.pnl, 0)}</td><td>${s.R == null ? '-' : `<span class="${cls(s.R)}">${s.R > 0 ? '+' : ''}${s.R.toFixed(2)}R</span>`}</td></tr>`;
+    }).join('');
+  });
+  // 최대 연속 손실
+  let run = 0, maxRun = 0; ex.forEach(t => { run = t.result.pnl > 0 ? 0 : run + 1; maxRun = Math.max(maxRun, run); });
+  const notes = [];
+  if (all.length >= 2) {
+    const worst = all.reduce((a, b) => b.pnl < a.pnl ? b : a), best = all.reduce((a, b) => b.pnl > a.pnl ? b : a);
+    if (worst.pnl < 0) notes.push(`가장 약한 구간: <b>${worst.k}</b> (${worst.g}) — ${worst.n}회, 승률 ${worst.win.toFixed(0)}%, <span class="neg">${fmtN(worst.pnl, 0)} USDT</span>`);
+    if (best.pnl > 0 && best !== worst) notes.push(`가장 강한 구간: <b>${best.k}</b> (${best.g}) — ${best.n}회, 승률 ${best.win.toFixed(0)}%, <span class="pos">+${fmtN(best.pnl, 0)} USDT</span>`);
+  }
+  if (maxRun >= 3) notes.push(`최대 <b>${maxRun}연속 손실</b>이 있었습니다. 연속으로 잃은 뒤에는 쉬어 가는 규칙(📏 내 규칙)을 정해 보세요.`);
+  const aw = ex.filter((t, k) => k > 0 && ex[k - 1].result.pnl <= 0), ww = ex.filter((t, k) => k > 0 && ex[k - 1].result.pnl > 0);
+  if (aw.length >= 3 && ww.length >= 3) { const a = stat(aw), b = stat(ww); if (a.win + 15 < b.win) notes.push(`손실 직후 매매의 승률(${a.win.toFixed(0)}%)이 수익 직후(${b.win.toFixed(0)}%)보다 크게 낮습니다. <b>만회하려는 조급한 매매</b>일 수 있습니다.`); }
+  return `<h3>🔬 성적 분석 <span class="muted" style="font-size:12px;font-weight:normal">(청산 ${ex.length}회 · 진입 시각 기준)</span></h3>
+    ${notes.length ? `<ul>${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
+    <div style="overflow-x:auto"><table class="htable an"><thead><tr><th style="text-align:left">구분</th><th>횟수</th><th>승률</th><th>손익(USDT)</th><th>평균 R</th></tr></thead><tbody>${html}</tbody></table></div>`;
 }
 // 같은 구간(코인·봉·현물/선물·시작 시점)의 지난 도전 기록
 function attemptsHtml() {
@@ -1873,6 +2068,124 @@ function barSvg(vals, labels, fmt) {
     g += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${v >= 0 ? '#26a69a' : '#ef5350'}"><title>${labels[i]}: ${fmt(v)}</title></rect>`;
   });
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${g}</svg>`;
+}
+// ── 🎯 퀴즈: 과거 차트 한 장면을 보고 N봉 뒤 오를지 내릴지 빠르게 맞히는 감각 훈련 ──
+// (날짜·가격 눈금은 가리고, 지금 연습 시점보다 앞선 구간에서만 출제 → 연습 중인 미래는 나오지 않음)
+const K_QUIZ = 'coinTrainer.quiz.v1';
+let qChart = null, quiz = null, quizH = 6;
+const quizStats = () => store.get(K_QUIZ) || { n: 0, ok: 0, streak: 0, best: 0, ups: 0, by: {} };
+function quizHead() {
+  const q = quizStats(), k = `${tf}-${quizH}`, b = q.by[k];
+  const pct = (a, n) => n ? Math.round(a / n * 100) + '%' : '-';
+  return `총 <b>${q.n}</b>문제 · 적중 <b>${pct(q.ok, q.n)}</b> · 연속 <b>${q.streak}</b> (최고 ${q.best})`
+    + (b && b.n ? ` · 이 설정(${TF.name}봉·${quizH}봉 뒤) ${pct(b.ok, b.n)} <span class="muted">(${b.n}문제)</span>` : '')
+    + (q.n >= 10 ? `<br><span class="muted">참고: 항상 '오른다'만 골랐다면 ${pct(q.ups, q.n)} — 이보다 높아야 실력입니다.</span>` : '');
+}
+function showQuiz() {
+  stopAuto();
+  if (RAW.length < 600 || cur < 450) return toast('퀴즈를 낼 과거 데이터가 부족합니다.');
+  const hs = [1, 6, 24];
+  $('modalBox').innerHTML = `<h2>🎯 다음 봉 맞히기</h2>
+    <div class="orow" style="flex-wrap:wrap;gap:6px;font-size:13px"><span class="seg" id="qH">${hs.map(h => `<button data-h="${h}" class="${h === quizH ? 'on' : ''}">${h}봉 뒤 <span class="muted">(${fmtDur(h * TF.sec)})</span></button>`).join('')}</span></div>
+    <div id="qHead" style="font-size:13px;margin:6px 0"></div>
+    <div id="quizChart" style="height:min(300px,40vh);position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden"></div>
+    <div id="qRes" style="min-height:44px;margin:8px 0;font-size:14px"></div>
+    <div class="tradebtns" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button class="buy" id="qUp" style="padding:12px;font-size:16px">📈 오른다</button>
+      <button class="sell" id="qDn" style="padding:12px;font-size:16px">📉 내린다</button>
+    </div>
+    <div class="mbtns2"><span class="muted" style="font-size:12px">${blind ? "" : coin + " "}${TF.name}봉 · ${blind ? "블라인드 중에는 날짜·가격을 공개하지 않습니다" : "날짜·가격은 정답 후 공개"}</span><span><button id="qNext" style="display:none">다음 문제 ▶</button> <button class="primary" id="qClose">닫기</button></span></div>`;
+  $('modal').style.display = 'flex';
+  $('qClose').onclick = () => { closeModal(); if (qChart) { qChart.remove(); qChart = null; } };
+  $('qUp').onclick = () => quizAnswer(1);
+  $('qDn').onclick = () => quizAnswer(-1);
+  $('qNext').onclick = newQuiz;
+  document.querySelectorAll('#qH button').forEach(b => b.onclick = () => {
+    quizH = +b.dataset.h; document.querySelectorAll('#qH button').forEach(x => x.classList.toggle('on', x === b)); newQuiz();
+  });
+  newQuiz();
+}
+function newQuiz() {
+  const N = quizH, lo = 250, hi = cur - N - 1;
+  const idx = lo + Math.floor(Math.random() * Math.max(1, hi - lo));
+  const from = idx - 119, src = RAW.slice(idx - 200, idx + N + 1).map(c => c.close);
+  const m20 = sma(src, 20), m60 = sma(src, 60), off = 200 - 119;   // src[0] = RAW[idx-200]
+  quiz = { idx, N, done: false, bars: RAW.slice(from, idx + N + 1), m20: m20.slice(off), m60: m60.slice(off), shown: 120 };
+  if (qChart) qChart.remove();
+  qChart = LC.createChart($('quizChart'), {
+    autoSize: true, layout: { background: { color: '#0f1218' }, textColor: '#8a93a5', fontSize: 11 },
+    grid: { vertLines: { color: '#1b2029' }, horzLines: { color: '#1b2029' } },
+    rightPriceScale: { visible: false }, leftPriceScale: { visible: false }, timeScale: { visible: false },
+    crosshair: { vertLine: { labelVisible: false }, horzLine: { labelVisible: false } },
+    handleScroll: false, handleScale: false,
+  });
+  quiz.sC = qChart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350', lastValueVisible: false, priceLineVisible: false });
+  quiz.s20 = qChart.addLineSeries({ color: '#f5c542', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+  quiz.s60 = qChart.addLineSeries({ color: '#4aa3ff', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+  quizDraw(120);
+  $('qRes').innerHTML = `<span class="muted">마지막 봉 종가 기준으로, <b>${N}봉 뒤(${fmtDur(N * TF.sec)})</b> 종가가 오를까요, 내릴까요?</span>`;
+  $('qHead').innerHTML = quizHead();
+  $('qUp').disabled = $('qDn').disabled = false; $('qNext').style.display = 'none';
+}
+// 순번을 시간으로 써서 그림 (실제 날짜를 숨기기 위해)
+function quizDraw(n) {
+  const q = quiz, T = k => 86400 * (k + 1);
+  q.sC.setData(q.bars.slice(0, n).map((c, k) => {
+    const d = { time: T(k), open: c.open, high: c.high, low: c.low, close: c.close };
+    if (k >= 120) { const up = c.close >= c.open; d.color = d.wickColor = up ? 'rgba(38,166,154,.55)' : 'rgba(239,83,80,.55)'; }
+    return d;
+  }));
+  const ln = arr => arr.slice(0, n).map((v, k) => v == null ? { time: T(k) } : { time: T(k), value: v });
+  q.s20.setData(ln(q.m20)); q.s60.setData(ln(q.m60));
+  if (n > 120) q.sC.setMarkers([{ time: T(119), position: 'aboveBar', color: '#f5c542', shape: 'arrowDown', text: '여기서' }]);
+  qChart.timeScale().setVisibleLogicalRange({ from: 0, to: 120 + q.N + 2 });
+}
+function quizAnswer(dir) {
+  const q = quiz; if (!q || q.done) return;
+  q.done = true; $('qUp').disabled = $('qDn').disabled = true;
+  const a = RAW[q.idx].close, b = RAW[q.idx + q.N].close, chg = (b / a - 1) * 100;
+  quizDraw(120 + q.N);
+  q.sC.createPriceLine({ price: a, color: '#f5c542', lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
+  const st = quizStats(), k = `${tf}-${q.N}`, by = st.by[k] || (st.by[k] = { n: 0, ok: 0 });
+  let msg;
+  if (chg === 0) msg = '➖ 그대로였습니다 (집계 제외).';
+  else {
+    const ok = (chg > 0) === (dir > 0);
+    st.n++; by.n++; if (chg > 0) st.ups++;
+    if (ok) { st.ok++; by.ok++; st.streak++; st.best = Math.max(st.best, st.streak); } else st.streak = 0;
+    msg = `${ok ? '✅ <b>정답!</b>' : '❌ <b>아쉽네요.</b>'} ${q.N}봉 뒤 <b class="${cls(chg)}">${fmtP(chg)}</b>`;
+    store.set(K_QUIZ, st);
+  }
+  $('qRes').innerHTML = `${msg}${blind ? '' : ` <span class="muted">· 실제 시점 ${fmtReal(RAW[q.idx].time)} (KST) · 가격 ${fmtN(a, pdFor(a))} → ${fmtN(b, pdFor(b))}</span>`}`;
+  $('qHead').innerHTML = quizHead();
+  $('qNext').style.display = '';
+}
+$('btnQuiz').onclick = showQuiz;
+// ── 👆 차트 제스처 (아이패드): 두 손가락 탭 = 다음 봉, 세 손가락 탭 = 자동 진행 켜기/끄기 ──
+// (손가락을 거의 움직이지 않고 짧게 탭했을 때만 — 핀치 확대·축소와 구분)
+{
+  const area = document.querySelector('.charts');
+  let g = null;
+  area.addEventListener('touchstart', e => {
+    const now = performance.now();
+    if (!g || !g.live) g = { t0: now, max: 0, pts: new Map(), moved: false, live: true };
+    for (const t of e.changedTouches) g.pts.set(t.identifier, [t.clientX, t.clientY]);
+    g.max = Math.max(g.max, e.touches.length);
+  }, { passive: true });
+  area.addEventListener('touchmove', e => {
+    if (!g) return;
+    for (const t of e.changedTouches) { const p = g.pts.get(t.identifier); if (p && Math.hypot(t.clientX - p[0], t.clientY - p[1]) > 14) g.moved = true; }
+  }, { passive: true });
+  const end = e => {
+    if (!g || e.touches.length) return;
+    const d = g; g = null; d.live = false;
+    if (e.type === 'touchcancel' || d.moved || performance.now() - d.t0 > 350 || d.max < 2 || lineDrag || drawMode) return;
+    if (!acct || !C.length || $('modal').style.display === 'flex') return;
+    if (d.max === 2) step(1);
+    else if (d.max === 3) { toggleAuto(); toast(timer ? '▶ 자동 진행 (세 손가락 탭으로 멈춤)' : '⏸ 자동 진행 멈춤'); }
+  };
+  area.addEventListener('touchend', end, { passive: true });
+  area.addEventListener('touchcancel', end, { passive: true });
 }
 function showHistory() {
   const H = store.get(K_HIST) || [];
@@ -2254,7 +2567,8 @@ $('btnBlind').onclick = () => {
 };
 $('btnBB').onclick = () => { showBB = !showBB; applyView(); legend(cur); savePrefs(); };
 $('lower').onchange = () => { lower = $('lower').value; applyView(); legend(cur); savePrefs(); };
-const savePrefs = () => store.set(K_PREF, { bb: showBB, lower, risk: riskPct, htf: showHTF, htfPick });
+const savePrefs = () => store.set(K_PREF, { bb: showBB, lower, risk: riskPct, htf: showHTF, htfPick, rules });
+$('btnRules').onclick = showRules;
 $('btnHTF').onclick = () => { showHTF = !showHTF; htfFull(); savePrefs(); };
 $('btnReview').onclick = showReview;
 document.querySelectorAll('#riskBtns button').forEach(b => b.onclick = () => {
@@ -2313,6 +2627,15 @@ $('mClose').onclick = () => act('close');
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !C.length) return;
   const k = e.key.toLowerCase();
+  // 창(리포트·퀴즈 등)이 열려 있으면 뒤의 연습은 건드리지 않음 — 퀴즈는 ↑ 오른다 / ↓ 내린다 / Enter 다음
+  if ($('modal').style.display === 'flex' && k !== 'escape') {
+    if ($('quizChart')) {
+      if (k === 'arrowup') { e.preventDefault(); quizAnswer(1); }
+      else if (k === 'arrowdown') { e.preventDefault(); quizAnswer(-1); }
+      else if ((k === 'enter' || k === ' ') && quiz && quiz.done) { e.preventDefault(); newQuiz(); }
+    }
+    return;
+  }
   if (k === 'b') act(mode === 'fut' ? 'long' : 'buy');
   else if (k === 's') act(mode === 'fut' ? 'short' : 'sell');
   else if (k === 'arrowright' || k === ' ') { e.preventDefault(); step(1); }
@@ -2346,7 +2669,7 @@ function setMode(m) {
   $('orderHint').innerHTML = (fut
     ? '진입: 가용 증거금의 선택 비율 × 레버리지 / 반대 방향 버튼 또는 청산(X): 보유 포지션의 선택 비율만큼 정리 · 캔들 고가/저가가 청산가에 닿으면 강제 청산 · 단축키 B 롱, S 숏, X 청산'
     : '매수: 보유 현금의 선택 비율 / 매도: 보유 코인의 선택 비율 · 단축키 B, S, →, Space, A')
-    + '<br>손절·익절: 진입가(평단) 기준 %. 칸을 채우고 진입하면 자동으로 걸리고, 가격이 닿는 봉에서 전량 정리됩니다. · 지정가: 다음 봉부터 가격이 닿으면 체결됩니다. · 조건부: 감시가를 돌파하면 주문가에 지정가로(비우면 시장가) 주문합니다. 자동은 현재가 기준으로 방향을 정하고, 상승돌파·하락돌파를 직접 고르면 가격이 이미 너머에 있을 때 반대편으로 갔다가 다시 넘어와야 발동합니다.';
+    + '<br>차트의 손절·익절·주문 선(↕ 표시)은 위아래로 끌어서 옮길 수 있습니다. · 차트를 두 손가락으로 탭하면 다음 봉, 세 손가락으로 탭하면 자동 진행 켜기/끄기.<br>손절·익절: 진입가(평단) 기준 %. 칸을 채우고 진입하면 자동으로 걸리고, 가격이 닿는 봉에서 전량 정리됩니다. · 지정가: 다음 봉부터 가격이 닿으면 체결됩니다. · 조건부: 감시가를 돌파하면 주문가에 지정가로(비우면 시장가) 주문합니다. 자동은 현재가 기준으로 방향을 정하고, 상승돌파·하락돌파를 직접 고르면 가격이 이미 너머에 있을 때 반대편으로 갔다가 다시 넘어와야 발동합니다.';
   updateBtnLabels();
   setTitle();
 }
@@ -2442,7 +2765,7 @@ async function loadTF(newTf, keepTime, restore = null) {
 // 지난번 설정·진행 상황 불러오기
 (() => {
   const p = store.get(K_PREF);
-  if (p) { showBB = !!p.bb; lower = ['macd', 'both'].includes(p.lower) ? p.lower : 'rsi'; riskPct = [0.5, 1, 2].includes(p.risk) ? p.risk : 0; showHTF = p.htf !== false; if (p.htfPick && typeof p.htfPick === 'object') htfPick = p.htfPick; }
+  if (p) { showBB = !!p.bb; lower = ['macd', 'both'].includes(p.lower) ? p.lower : 'rsi'; riskPct = [0.5, 1, 2].includes(p.risk) ? p.risk : 0; showHTF = p.htf !== false; if (p.htfPick && typeof p.htfPick === 'object') htfPick = p.htfPick; if (p.rules && typeof p.rules === 'object') rules = { ...rules, ...p.rules }; }
   const s = store.get(K_STATE);
   if (s && TFS[s.tf] && s.coin) {
     coin = s.coin; blind = !!s.blind;
