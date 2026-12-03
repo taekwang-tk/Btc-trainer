@@ -98,6 +98,21 @@
   .orow button.pick{padding:3px 5px;margin-left:-2px}
   button.drawing{background:var(--mid);border-color:var(--mid);color:#000}
   #mainChart{z-index:1}
+  #quizBar{flex:none;position:relative;z-index:30;padding:5px 8px;border-bottom:1px solid var(--line);background:var(--panel2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+  #quizBar .qrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  #quizBar .qcfg{font-size:12px}
+  #quizBar .qauto{display:inline-flex;align-items:center;gap:3px}
+  #quizBar #qEnd{margin-left:auto}
+  #quizBar .qprog{flex:1;min-width:80px;height:6px;background:var(--line);border-radius:3px;overflow:hidden;position:relative}
+  #qProgBar{position:absolute;left:0;top:0;height:3px;width:0;background:#4aa3ff;transition:width .2s}
+  #qTimeBar{position:absolute;left:0;bottom:0;height:3px;width:0;background:#f5c542}
+  #quizBar .qmain #qRes{flex:1;min-width:200px;font-size:14px}
+  #quizBar .qbtns{display:inline-flex;gap:6px}
+  #quizBar .qbtns button{padding:7px 14px;font-size:15px;min-width:92px}
+  #quizBar #qNext{padding:8px 14px;font-size:14px}
+  #quizBar #qHead{font-size:11px;flex-basis:100%}
+  @media (min-width:1100px){ #quizBar #qHead{flex-basis:auto} }
+  #quizPane{position:absolute;left:0;right:0;bottom:0;z-index:20;display:none;background:#0f1218}
   #htfBox{position:absolute;top:6px;left:8px;width:250px;height:150px;z-index:10;pointer-events:none;display:none;
     background:rgba(15,18,24,.9);border:1px solid var(--line);border-radius:8px;overflow:hidden}
   #htfBox .cap{position:absolute;top:3px;left:8px;font-size:11px;color:var(--muted);z-index:4}
@@ -231,8 +246,9 @@
     </div>
     <div id="legend"></div>
     <div class="charts">
-
+      <div id="quizBar" style="display:none"></div>
       <div id="mainChart"></div>
+      <div id="quizPane"></div>
       <div id="htfBox"><div class="cap"><select id="htfSel" title="작은 차트의 봉 주기 선택"></select> · MA20</div><div id="htfChart"></div></div>
       <div class="rsi-title" id="lowerTitle"></div>
       <div id="rsiChart"></div>
@@ -665,6 +681,7 @@ const barL = (arr, i) => arr[i] == null ? { time: C[i].time } : { time: C[i].tim
 const barH = i => MHIST[i] == null ? { time: C[i].time } : { time: C[i].time, value: MHIST[i], color: MHIST[i] >= 0 ? 'rgba(38,166,154,.6)' : 'rgba(239,83,80,.6)' };
 
 function renderAll() {
+  if (typeof quizOn !== 'undefined' && quizOn) quizEnd();   // 새 연습·봉 주기 변경 등으로 차트를 새로 그리면 퀴즈 종료
   // 차트에는 시작 시점 2000봉 전부터만 그림 (데이터가 수만 봉이어도 가볍게)
   R0 = Math.max(0, Math.min(startIdx, cur) - 2000);
   const idx = Array.from({ length: cur + 1 - R0 }, (_, k) => R0 + k);
@@ -2069,65 +2086,175 @@ function barSvg(vals, labels, fmt) {
   });
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${g}</svg>`;
 }
-// ── 🎯 퀴즈: 과거 차트 한 장면을 보고 N봉 뒤 오를지 내릴지 빠르게 맞히는 감각 훈련 ──
-// (날짜·가격 눈금은 가리고, 지금 연습 시점보다 앞선 구간에서만 출제 → 연습 중인 미래는 나오지 않음)
+// ── 🎯 퀴즈: 창을 띄우지 않고 차트 위 퀴즈 막대로 N봉 뒤 오를지 내릴지 맞히는 감각 훈련 ──
+// 방식 ① 지금 시점: 연습 중인 차트에서 그대로 맞히고, 차트가 N봉 진행되며 정답 공개 (연습 시점이 앞으로 감)
+// 방식 ② 과거 랜덤: 지금 연습 시점보다 앞선 장면을 차트 자리에 덮어 보여줌 (날짜·가격 눈금 숨김) → 끝내면 연습 차트로 복귀
+// 연속 풀이: 세트(10·20문제·무한) · 정답 후 자동 다음 · 제한시간(끔/10초/5초) · 세트 결과
 const K_QUIZ = 'coinTrainer.quiz.v1';
-let qChart = null, quiz = null, quizH = 6;
+let quizOn = false, qChart = null, quiz = null, qSet = null, qTimer = null, qAutoT = null, qLine = null;
 const quizStats = () => store.get(K_QUIZ) || { n: 0, ok: 0, streak: 0, best: 0, ups: 0, by: {} };
+let qCfg = null;
+const quizCfg = () => qCfg || (qCfg = Object.assign({ len: 10, auto: true, lim: 0, h: 6, how: 'live' }, quizStats().cfg));
+function saveQuizCfg(c) { qCfg = c; store.set(K_QUIZ, Object.assign(quizStats(), { cfg: c })); }
+const setQuizCfg = (k, v) => { const c = { ...quizCfg(), [k]: v }; saveQuizCfg(c); return c; };
+const qPct = (a, n) => n ? Math.round(a / n * 100) + '%' : '-';
 function quizHead() {
-  const q = quizStats(), k = `${tf}-${quizH}`, b = q.by[k];
-  const pct = (a, n) => n ? Math.round(a / n * 100) + '%' : '-';
-  return `총 <b>${q.n}</b>문제 · 적중 <b>${pct(q.ok, q.n)}</b> · 연속 <b>${q.streak}</b> (최고 ${q.best})`
-    + (b && b.n ? ` · 이 설정(${TF.name}봉·${quizH}봉 뒤) ${pct(b.ok, b.n)} <span class="muted">(${b.n}문제)</span>` : '')
-    + (q.n >= 10 ? `<br><span class="muted">참고: 항상 '오른다'만 골랐다면 ${pct(q.ups, q.n)} — 이보다 높아야 실력입니다.</span>` : '');
+  const q = quizStats(), N = quizCfg().h, b = q.by[`${tf}-${N}`];
+  return `누적 ${q.n}문제 · 적중 ${qPct(q.ok, q.n)} · 최고 연속 ${q.best}`
+    + (b && b.n ? ` · 이 설정(${TF.name}봉·${N}봉 뒤) ${qPct(b.ok, b.n)}` : '')
+    + (q.n >= 10 ? ` · '오른다'만 골랐다면 ${qPct(q.ups, q.n)}` : '');
 }
-function showQuiz() {
-  stopAuto();
-  if (RAW.length < 600 || cur < 450) return toast('퀴즈를 낼 과거 데이터가 부족합니다.');
-  const hs = [1, 6, 24];
-  $('modalBox').innerHTML = `<h2>🎯 다음 봉 맞히기</h2>
-    <div class="orow" style="flex-wrap:wrap;gap:6px;font-size:13px"><span class="seg" id="qH">${hs.map(h => `<button data-h="${h}" class="${h === quizH ? 'on' : ''}">${h}봉 뒤 <span class="muted">(${fmtDur(h * TF.sec)})</span></button>`).join('')}</span></div>
-    <div id="qHead" style="font-size:13px;margin:6px 0"></div>
-    <div id="quizChart" style="height:min(300px,40vh);position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden"></div>
-    <div id="qRes" style="min-height:44px;margin:8px 0;font-size:14px"></div>
-    <div class="tradebtns" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <button class="buy" id="qUp" style="padding:12px;font-size:16px">📈 오른다</button>
-      <button class="sell" id="qDn" style="padding:12px;font-size:16px">📉 내린다</button>
+function quizStopTimers() { clearInterval(qTimer); clearTimeout(qAutoT); qTimer = qAutoT = null; }
+function quizClearLine() { if (qLine) { try { sCandle.removePriceLine(qLine); } catch (e) {} qLine = null; } }
+function quizSeg(id, opts, val) {
+  return `<span class="seg" id="${id}">${opts.map(([v, t]) => `<button data-v="${v}" class="${String(v) === String(val) ? 'on' : ''}">${t}</button>`).join('')}</span>`;
+}
+function quizBarHtml() {
+  const c = quizCfg();
+  return `<div class="qrow qcfg">
+      <b>🎯 퀴즈</b>
+      ${quizSeg('qHow', [['live', '지금 시점'], ['past', '과거 랜덤']], c.how)}
+      ${quizSeg('qH', [1, 6, 24].map(h => [h, `${h}봉 뒤`]), c.h)}
+      ${quizSeg('qLen', [[10, '10문제'], [20, '20문제'], [0, '무한']], c.len)}
+      ${quizSeg('qLim', [[0, '⏱끔'], [10, '10초'], [5, '5초']], c.lim)}
+      <label class="qauto"><input type="checkbox" id="qAuto" ${c.auto ? 'checked' : ''}> 자동 다음</label>
+      <button id="qEnd" title="퀴즈 끝내기 (Esc)">✕ 끝내기</button>
     </div>
-    <div class="mbtns2"><span class="muted" style="font-size:12px">${blind ? "" : coin + " "}${TF.name}봉 · ${blind ? "블라인드 중에는 날짜·가격을 공개하지 않습니다" : "날짜·가격은 정답 후 공개"}</span><span><button id="qNext" style="display:none">다음 문제 ▶</button> <button class="primary" id="qClose">닫기</button></span></div>`;
-  $('modal').style.display = 'flex';
-  $('qClose').onclick = () => { closeModal(); if (qChart) { qChart.remove(); qChart = null; } };
+    <div class="qrow">
+      <span id="qProgTxt" style="white-space:nowrap"></span>
+      <span class="qprog"><span id="qProgBar"></span><span id="qTimeBar"></span></span>
+      <span id="qHead" class="muted"></span>
+    </div>
+    <div class="qrow qmain">
+      <div id="qRes"></div>
+      <span id="qBtns" class="qbtns"><button class="buy" id="qUp">📈 오른다</button><button class="sell" id="qDn">📉 내린다</button></span>
+      <button id="qNext" style="display:none">다음 ▶</button>
+    </div>`;
+}
+// 과거 장면 덮개와 작은 상위봉 차트를 퀴즈 막대 바로 아래로
+function quizPlace() { const h = quizOn ? $('quizBar').offsetHeight : 0; $('quizPane').style.top = h + 'px'; $('htfBox').style.top = (h + 6) + 'px'; }
+function toggleQuiz() { quizOn ? quizEnd() : quizStart(); }
+function quizStart() {
+  if (!acct || !C.length) return;
+  stopAuto(); setDrawMode(null);
+  if (RAW.length < 600) return toast('퀴즈를 낼 데이터가 부족합니다.');
+  quizOn = true;
+  $('btnQuiz').classList.add('on');
+  const bar = $('quizBar'); bar.innerHTML = quizBarHtml(); bar.style.display = '';
+  $('qEnd').onclick = quizEnd;
   $('qUp').onclick = () => quizAnswer(1);
   $('qDn').onclick = () => quizAnswer(-1);
-  $('qNext').onclick = newQuiz;
-  document.querySelectorAll('#qH button').forEach(b => b.onclick = () => {
-    quizH = +b.dataset.h; document.querySelectorAll('#qH button').forEach(x => x.classList.toggle('on', x === b)); newQuiz();
+  $('qNext').onclick = quizNext;
+  const segBind = (id, fn) => document.querySelectorAll(`#${id} button`).forEach(b => b.onclick = () => {
+    document.querySelectorAll(`#${id} button`).forEach(x => x.classList.toggle('on', x === b)); fn(b.dataset.v);
   });
+  segBind('qHow', v => { setQuizCfg('how', v); startQuizSet(); });
+  segBind('qH', v => { setQuizCfg('h', +v); startQuizSet(); });
+  segBind('qLen', v => { setQuizCfg('len', +v); startQuizSet(); });
+  segBind('qLim', v => { setQuizCfg('lim', +v); if (quiz && !quiz.done) quizStartTimer(); });
+  $('qAuto').onchange = e => { if (!setQuizCfg('auto', e.target.checked).auto) { clearTimeout(qAutoT); qAutoT = null; } };
+  // 과거 장면 덮개는 퀴즈 막대 바로 아래부터 (막대 높이가 바뀌면 따라감)
+  if (!quizStart.ro && window.ResizeObserver) quizStart.ro = new ResizeObserver(quizPlace);
+  if (quizStart.ro) quizStart.ro.observe(bar);
+  quizPlace();
+  scheduleFit();
+  startQuizSet();
+}
+function quizEnd() {
+  if (!quizOn) return;
+  quizOn = false; quizStopTimers(); quizClearLine();
+  if (qChart) { qChart.remove(); qChart = null; }
+  quiz = qSet = null;
+  $('quizPane').style.display = 'none';
+  $('quizBar').style.display = 'none'; $('quizBar').innerHTML = '';
+  $('btnQuiz').classList.remove('on'); quizPlace();
+  if (C[cur]) main.timeScale().setVisibleLogicalRange({ from: cur - R0 - 130, to: cur - R0 + 8 });
+  scheduleFit();
+}
+function startQuizSet() {
+  quizStopTimers();
+  const c = quizCfg();
+  qSet = { how: c.how, N: c.h, len: c.len, i: 0, n: 0, ok: 0, ups: 0, streak: 0, best: 0, ms: 0, used: new Set(), miss: 0 };
+  $('qBtns').style.display = ''; $('qNext').onclick = quizNext;
+  // 과거 랜덤이면 차트 자리를 퀴즈 차트로 덮고, 지금 시점이면 연습 차트를 그대로 씀
+  if (c.how === 'past') {
+    if (cur - c.h - 1 <= 260) { toast('지금 시점 이전 데이터가 부족해 \'지금 시점\' 방식으로 바꿉니다.'); setQuizCfg('how', 'live'); $('quizBar').innerHTML = ''; quizOn = false; return quizStart(); }
+    quizClearLine();
+    $('quizPane').style.display = 'block';
+  } else {
+    if (qChart) { qChart.remove(); qChart = null; }
+    $('quizPane').style.display = 'none';
+  }
   newQuiz();
 }
-function newQuiz() {
-  const N = quizH, lo = 250, hi = cur - N - 1;
-  const idx = lo + Math.floor(Math.random() * Math.max(1, hi - lo));
-  const from = idx - 119, src = RAW.slice(idx - 200, idx + N + 1).map(c => c.close);
-  const m20 = sma(src, 20), m60 = sma(src, 60), off = 200 - 119;   // src[0] = RAW[idx-200]
-  quiz = { idx, N, done: false, bars: RAW.slice(from, idx + N + 1), m20: m20.slice(off), m60: m60.slice(off), shown: 120 };
-  if (qChart) qChart.remove();
-  qChart = LC.createChart($('quizChart'), {
-    autoSize: true, layout: { background: { color: '#0f1218' }, textColor: '#8a93a5', fontSize: 11 },
-    grid: { vertLines: { color: '#1b2029' }, horzLines: { color: '#1b2029' } },
-    rightPriceScale: { visible: false }, leftPriceScale: { visible: false }, timeScale: { visible: false },
-    crosshair: { vertLine: { labelVisible: false }, horzLine: { labelVisible: false } },
-    handleScroll: false, handleScale: false,
-  });
-  quiz.sC = qChart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350', lastValueVisible: false, priceLineVisible: false });
-  quiz.s20 = qChart.addLineSeries({ color: '#f5c542', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-  quiz.s60 = qChart.addLineSeries({ color: '#4aa3ff', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-  quizDraw(120);
-  $('qRes').innerHTML = `<span class="muted">마지막 봉 종가 기준으로, <b>${N}봉 뒤(${fmtDur(N * TF.sec)})</b> 종가가 오를까요, 내릴까요?</span>`;
-  $('qHead').innerHTML = quizHead();
-  $('qUp').disabled = $('qDn').disabled = false; $('qNext').style.display = 'none';
+function quizNext() {
+  if (!quiz || !quiz.done || quiz.revealing) return;
+  if (qSet.len && qSet.i >= qSet.len) return quizSetResult();
+  newQuiz();
 }
-// 순번을 시간으로 써서 그림 (실제 날짜를 숨기기 위해)
+function quizProg() {
+  const s = qSet; if (!s) return;
+  $('qProgTxt').innerHTML = (s.len ? `<b>${Math.min(s.i, s.len)} / ${s.len}</b>` : `<b>${s.i}</b>문제째`)
+    + ` · 맞힘 <b>${s.ok}</b>${s.len ? '' : ` (${qPct(s.ok, s.n)})`}${s.streak >= 2 ? ` · 🔥 ${s.streak}연속` : ''}`;
+  $('qProgBar').style.width = s.len ? (Math.min(s.i, s.len) / s.len * 100) + '%' : '100%';
+  $('qProgBar').style.opacity = s.len ? 1 : 0.35;
+}
+function newQuiz() {
+  quizStopTimers();
+  const s = qSet, N = s.N;
+  if (s.how === 'live') {
+    if (cur + N >= C.length - 1) { toast('남은 봉이 부족해 퀴즈를 끝냅니다.'); return s.n ? quizSetResult() : quizEnd(); }
+    quizClearLine();
+    quiz = { live: true, idx: cur, N, done: false, t0: performance.now() };
+    qLine = sCandle.createPriceLine({ price: C[cur].close, color: '#f5c542', lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: '퀴즈 기준' });
+    jumped = false;
+    main.timeScale().setVisibleLogicalRange({ from: cur - R0 - 120, to: cur - R0 + N + 4 });
+  } else {
+    const lo = 250, hi = cur - N - 1;
+    // 같은 세트 안에서는 겹치는 장면(±N봉 이내)이 다시 나오지 않게
+    let idx, tries = 0;
+    do { idx = lo + Math.floor(Math.random() * Math.max(1, hi - lo)); }
+    while (tries++ < 40 && [...s.used].some(u => Math.abs(u - idx) <= Math.max(N, 12)));
+    s.used.add(idx);
+    const from = idx - 119, src = RAW.slice(idx - 200, idx + N + 1).map(c => c.close);
+    const m20 = sma(src, 20), m60 = sma(src, 60), off = 200 - 119;   // src[0] = RAW[idx-200]
+    quiz = { live: false, idx, N, done: false, bars: RAW.slice(from, idx + N + 1), m20: m20.slice(off), m60: m60.slice(off), t0: performance.now() };
+    if (qChart) qChart.remove();
+    qChart = LC.createChart($('quizPane'), {
+      autoSize: true, layout: { background: { color: '#0f1218' }, textColor: '#8a93a5', fontSize: 11 },
+      grid: { vertLines: { color: '#1b2029' }, horzLines: { color: '#1b2029' } },
+      rightPriceScale: { visible: false }, leftPriceScale: { visible: false }, timeScale: { visible: false },
+      crosshair: { vertLine: { labelVisible: false }, horzLine: { labelVisible: false } },
+      handleScroll: false, handleScale: false,
+    });
+    quiz.sC = qChart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350', lastValueVisible: false, priceLineVisible: false });
+    quiz.s20 = qChart.addLineSeries({ color: '#f5c542', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    quiz.s60 = qChart.addLineSeries({ color: '#4aa3ff', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    quizDraw(120);
+  }
+  s.i++;
+  $('qRes').innerHTML = `${s.how === 'live' ? '' : '<span class="muted">[과거 장면]</span> '}마지막 봉 종가 기준, <b>${N}봉 뒤(${fmtDur(N * TF.sec)})</b> 종가는?`;
+  $('qHead').textContent = quizHead();
+  $('qUp').disabled = $('qDn').disabled = false; $('qNext').style.display = 'none';
+  quizProg();
+  quizStartTimer();
+}
+// 제한시간: 노란 막대가 줄어들고, 다 되면 '시간 초과'로 오답 처리
+function quizStartTimer() {
+  clearInterval(qTimer); qTimer = null;
+  const lim = quizCfg().lim, bar = $('qTimeBar');
+  if (!lim || !quiz || quiz.done) { bar.style.width = '0'; return; }
+  const t0 = performance.now();
+  const tick = () => {
+    if (!quiz || quiz.done || !quizOn) { clearInterval(qTimer); qTimer = null; return; }
+    const left = 1 - (performance.now() - t0) / (lim * 1000);
+    bar.style.width = Math.max(0, left * 100) + '%';
+    bar.style.background = left < 0.3 ? '#ef5350' : '#f5c542';
+    if (left <= 0) { clearInterval(qTimer); qTimer = null; quizAnswer(0); }
+  };
+  tick(); qTimer = setInterval(tick, 100);
+}
+// 과거 장면: 순번을 시간으로 써서 그림 (실제 날짜를 숨기기 위해)
 function quizDraw(n) {
   const q = quiz, T = k => 86400 * (k + 1);
   q.sC.setData(q.bars.slice(0, n).map((c, k) => {
@@ -2140,27 +2267,77 @@ function quizDraw(n) {
   if (n > 120) q.sC.setMarkers([{ time: T(119), position: 'aboveBar', color: '#f5c542', shape: 'arrowDown', text: '여기서' }]);
   qChart.timeScale().setVisibleLogicalRange({ from: 0, to: 120 + q.N + 2 });
 }
+// dir: 1 오른다, -1 내린다, 0 시간 초과
 function quizAnswer(dir) {
-  const q = quiz; if (!q || q.done) return;
+  const q = quiz; if (!q || q.done || !quizOn) return;
+  // 지금 시점 방식인데 그사이 차트를 넘겼다면(→·자동 진행) 답을 이미 본 것이므로 새 문제
+  if (q.live && cur !== q.idx) { qSet.i--; toast('차트가 진행되어 새 문제를 냅니다.'); return newQuiz(); }
   q.done = true; $('qUp').disabled = $('qDn').disabled = true;
-  const a = RAW[q.idx].close, b = RAW[q.idx + q.N].close, chg = (b / a - 1) * 100;
-  quizDraw(120 + q.N);
-  q.sC.createPriceLine({ price: a, color: '#f5c542', lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
-  const st = quizStats(), k = `${tf}-${q.N}`, by = st.by[k] || (st.by[k] = { n: 0, ok: 0 });
-  let msg;
+  clearInterval(qTimer); qTimer = null;
+  q.ms = performance.now() - q.t0;
+  if (!q.live) {
+    quizDraw(120 + q.N);
+    q.sC.createPriceLine({ price: RAW[q.idx].close, color: '#f5c542', lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
+    return quizJudge(q, dir);
+  }
+  // 연습 차트를 N봉 앞으로 진행하며 보여줌 (손절·익절·주문 체결도 평소처럼 처리됨)
+  stopAuto(); q.revealing = true;
+  $('qRes').innerHTML = `${dir === 0 ? '⏰ 시간 초과' : dir > 0 ? '📈 오른다' : '📉 내린다'} 선택 · 진행 중…`;
+  const gap = Math.max(25, Math.min(120, 900 / q.N));
+  const tick = () => {
+    if (quiz !== q || !quizOn) return;
+    if (cur < q.idx + q.N && cur < C.length - 1) { step(1); qAutoT = setTimeout(tick, gap); return; }
+    q.revealing = false; qAutoT = null;
+    quizJudge(q, dir);
+  };
+  tick();
+}
+function quizJudge(q, dir) {
+  const src = q.live ? C : RAW, a = src[q.idx].close, b = src[Math.min(q.idx + q.N, src.length - 1)].close, chg = (b / a - 1) * 100;
+  const st = quizStats(), k = `${tf}-${q.N}`, by = st.by[k] || (st.by[k] = { n: 0, ok: 0 }), s = qSet;
+  let msg, ok = false;
   if (chg === 0) msg = '➖ 그대로였습니다 (집계 제외).';
   else {
-    const ok = (chg > 0) === (dir > 0);
+    ok = dir !== 0 && (chg > 0) === (dir > 0);
     st.n++; by.n++; if (chg > 0) st.ups++;
     if (ok) { st.ok++; by.ok++; st.streak++; st.best = Math.max(st.best, st.streak); } else st.streak = 0;
-    msg = `${ok ? '✅ <b>정답!</b>' : '❌ <b>아쉽네요.</b>'} ${q.N}봉 뒤 <b class="${cls(chg)}">${fmtP(chg)}</b>`;
+    s.n++; s.ms += q.ms; if (chg > 0) s.ups++; if (dir === 0) s.miss++;
+    if (ok) { s.ok++; s.streak++; s.best = Math.max(s.best, s.streak); } else s.streak = 0;
+    msg = `${dir === 0 ? '⏰ <b>시간 초과!</b>' : ok ? '✅ <b>정답!</b>' : '❌ <b>아쉽네요.</b>'} ${q.N}봉 뒤 <b class="${cls(chg)}">${fmtP(chg)}</b>`;
     store.set(K_QUIZ, st);
   }
-  $('qRes').innerHTML = `${msg}${blind ? '' : ` <span class="muted">· 실제 시점 ${fmtReal(RAW[q.idx].time)} (KST) · 가격 ${fmtN(a, pdFor(a))} → ${fmtN(b, pdFor(b))}</span>`}`;
-  $('qHead').innerHTML = quizHead();
+  const extra = !q.live && !blind ? ` <span class="muted">· ${fmtReal(RAW[q.idx].time)} (KST) · ${fmtN(a, pdFor(a))} → ${fmtN(b, pdFor(b))}</span>` : '';
+  $('qRes').innerHTML = msg + extra;
+  $('qHead').textContent = quizHead();
+  quizProg();
+  const last = s.len && s.i >= s.len;
+  $('qNext').textContent = last ? '세트 결과 ▶' : '다음 ▶';
   $('qNext').style.display = '';
+  if (quizCfg().auto) qAutoT = setTimeout(() => { qAutoT = null; if (quiz === q && quizOn) quizNext(); }, ok ? 1100 : 2000);
 }
-$('btnQuiz').onclick = showQuiz;
+// 세트 결과: 이번 세트 적중률·평균 응답 시간·'한쪽만 찍기' 기준 비교 + 이 설정의 지난 세트 기록
+function quizSetResult() {
+  quizStopTimers();
+  const s = qSet; if (!s) return;
+  const st = quizStats(), k = `${tf}-${s.N}-${s.len}-${s.how}`;
+  const sets = st.sets || (st.sets = {}), rec = sets[k] || (sets[k] = { cnt: 0, bestOk: 0, sumOk: 0, sumN: 0 });
+  const prevBest = rec.cnt ? rec.bestOk : null, prevAvg = rec.sumN ? rec.sumOk / rec.sumN : null;
+  if (s.n) { rec.cnt++; rec.sumOk += s.ok; rec.sumN += s.n; rec.bestOk = Math.max(rec.bestOk, s.ok); store.set(K_QUIZ, st); }
+  const p = s.n ? s.ok / s.n : 0, base = s.n ? Math.max(s.ups, s.n - s.ups) / s.n : 0;
+  const grade = p >= 0.7 ? '🏆 훌륭해요!' : p >= 0.6 ? '👍 좋아요' : p >= 0.5 ? '🙂 반반' : '💪 다시 도전!';
+  $('qTimeBar').style.width = '0';
+  $('qBtns').style.display = 'none';
+  $('qRes').innerHTML = `<b>${grade}</b> ${s.n}문제 중 <b>${s.ok}</b>개 적중 <b>(${qPct(s.ok, s.n)})</b>${prevBest != null && s.ok > prevBest ? ' · 🎉 최고 기록!' : ''}
+    <span class="muted">· 최고 연속 ${s.best} · 평균 ${s.n ? (s.ms / s.n / 1000).toFixed(1) : '-'}초${s.miss ? ` · 시간 초과 ${s.miss}` : ''}
+    · 한쪽만 찍기 ${Math.round(base * 100)}% ${p > base ? '<b class="pos">→ 찍기보다 나음</b>' : '→ 찍기 이하'}
+    ${prevAvg != null ? ` · 지난 세트 평균 ${Math.round(prevAvg * 100)}%, 최고 ${prevBest}개` : ''}</span>`;
+  $('qNext').textContent = '🔁 새 세트';
+  $('qNext').style.display = '';
+  $('qNext').onclick = startQuizSet;
+  quizClearLine();
+  quiz = null;
+}
+$('btnQuiz').onclick = toggleQuiz;
 // ── 👆 차트 제스처 (아이패드): 두 손가락 탭 = 다음 봉, 세 손가락 탭 = 자동 진행 켜기/끄기 ──
 // (손가락을 거의 움직이지 않고 짧게 탭했을 때만 — 핀치 확대·축소와 구분)
 {
@@ -2180,7 +2357,7 @@ $('btnQuiz').onclick = showQuiz;
     if (!g || e.touches.length) return;
     const d = g; g = null; d.live = false;
     if (e.type === 'touchcancel' || d.moved || performance.now() - d.t0 > 350 || d.max < 2 || lineDrag || drawMode) return;
-    if (!acct || !C.length || $('modal').style.display === 'flex') return;
+    if (!acct || !C.length || $('modal').style.display === 'flex' || (quizOn && qSet && qSet.how === 'past')) return;
     if (d.max === 2) step(1);
     else if (d.max === 3) { toggleAuto(); toast(timer ? '▶ 자동 진행 (세 손가락 탭으로 멈춤)' : '⏸ 자동 진행 멈춤'); }
   };
@@ -2627,14 +2804,15 @@ $('mClose').onclick = () => act('close');
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !C.length) return;
   const k = e.key.toLowerCase();
-  // 창(리포트·퀴즈 등)이 열려 있으면 뒤의 연습은 건드리지 않음 — 퀴즈는 ↑ 오른다 / ↓ 내린다 / Enter 다음
-  if ($('modal').style.display === 'flex' && k !== 'escape') {
-    if ($('quizChart')) {
-      if (k === 'arrowup') { e.preventDefault(); quizAnswer(1); }
-      else if (k === 'arrowdown') { e.preventDefault(); quizAnswer(-1); }
-      else if ((k === 'enter' || k === ' ') && quiz && quiz.done) { e.preventDefault(); newQuiz(); }
-    }
-    return;
+  // 창(리포트 등)이 열려 있으면 뒤의 연습은 건드리지 않음
+  if ($('modal').style.display === 'flex' && k !== 'escape') return;
+  // 퀴즈 중: ↑ 오른다 / ↓ 내린다 / Enter·Space 다음 / Esc 끝내기 (과거 장면을 보는 중에는 매매 단축키도 막음)
+  if (quizOn) {
+    if (k === 'arrowup') { e.preventDefault(); return quizAnswer(1); }
+    if (k === 'arrowdown') { e.preventDefault(); return quizAnswer(-1); }
+    if (k === 'enter' || k === ' ') { e.preventDefault(); if (quiz && quiz.done) quizNext(); else if (!quiz && qSet) startQuizSet(); return; }
+    if (k === 'escape') return quizEnd();
+    if (k === 'arrowright' || qSet && qSet.how === 'past') return;
   }
   if (k === 'b') act(mode === 'fut' ? 'long' : 'buy');
   else if (k === 's') act(mode === 'fut' ? 'short' : 'sell');
