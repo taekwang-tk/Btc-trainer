@@ -2350,12 +2350,27 @@ function setMode(m) {
   updateBtnLabels();
   setTitle();
 }
+// 연습 중 현물 ↔ 선물 전환: 계좌 잔액·매매기록·그린 선·알림은 그대로 두고 이어서 진행
+// (보유 코인/포지션은 현재가로 정리, 대기 주문은 종류가 달라 취소)
 document.querySelectorAll('#modeBtns button').forEach(b => b.onclick = () => {
-  if (b.dataset.m === mode) return;
-  if (!confirmReset('현물/선물을')) return;
-  finalizeGame();
-  setMode(b.dataset.m);
-  newGame(cur);
+  const m = b.dataset.m;
+  if (m === mode) return;
+  if (!acct || !C[cur]) return setMode(m);
+  const to = m === 'fut' ? '선물' : '현물', from = mode === 'fut' ? '선물' : '현물';
+  const hold = posBase(), nOrd = orders.length;
+  if (hold || nOrd) {
+    const what = [hold && (mode === 'fut' ? `${acct.pos.side > 0 ? '롱' : '숏'} 포지션을 현재가(${fmtPx(C[cur].close)})로 청산` : `보유 중인 ${coin} 전량을 현재가(${fmtPx(C[cur].close)})로 매도`), nOrd && `대기 주문 ${nOrd}건을 취소`].filter(Boolean).join('하고, ');
+    if (!confirm(`${from}에서 ${to}로 넘어가려면 ${what}해야 합니다. 계속할까요?`)) return;
+    stopAuto();
+    if (hold) { if (mode === 'fut') closePos(1); else sell(C[cur].close, 1); }
+    orders = [];
+  }
+  acct.stops = null; acct.pos = null; acct.btc = 0; acct.cost = 0;
+  setMode(m);
+  $('lev').disabled = false;
+  setMarkers(); updateUI();
+  toast(`${to}로 넘어왔습니다. 잔액 ${fmtN(acct.cash)} USDT로 이어서 연습합니다.`);
+  scheduleSave();
 });
 $('btnLong').onclick = () => act('long');
 $('btnShort').onclick = () => act('short');
