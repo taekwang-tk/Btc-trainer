@@ -39,7 +39,8 @@
     .toolbar{gap:5px;padding:6px 10px}
     .toolbar button{padding:6px 8px}
     .toolbar label.small{display:none}
-    .toolbar .sep,.toolbar .lt{display:none}
+    .toolbar .lt{display:none}
+    .toolbar .sep{height:18px;margin:0 3px}
   }
   label.small{color:var(--muted);font-size:12px}
   input,select{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:13px}
@@ -61,7 +62,7 @@
   /* contain:strict — 차트가 그린 캔버스 크기가 다시 칸 크기를 키우는 순환을 막음 (Safari에서 차트가 점점 커지던 원인) */
   #mainChart,#rsiChart,#macdChart{contain:strict;overflow:hidden;position:relative}
   #mainChart{flex:3;min-height:0}
-  .rsi-title{font-size:11px;color:var(--muted);padding:2px 12px;border-top:1px solid var(--line)}
+  .rsi-title{font-size:12px;color:var(--muted);padding:2px 12px;border-top:1px solid var(--line)}
   #rsiChart,#macdChart{flex:1;min-height:110px}
   aside{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;min-height:0;padding:12px;display:flex;flex-direction:column;gap:12px}
   aside > .card{flex:none}
@@ -88,11 +89,15 @@
   #pending .po{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;padding:5px 0;border-top:1px dashed var(--line);font-variant-numeric:tabular-nums}
   #pending .po button{padding:2px 8px;font-size:12px}
   #pending:not(:empty){margin-top:8px}
-  .hint{font-size:11px;color:var(--muted);margin-top:6px}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.55}
+  #helpBox{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+  #helpBox summary{cursor:pointer;font-size:12px;color:var(--muted);list-style-position:inside;user-select:none;-webkit-user-select:none;padding:4px 0}
+  /* 키보드로 조작할 때 지금 선택된 버튼·칸 표시 */
+  button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,[role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .chips{display:flex;flex-wrap:wrap;gap:4px}
   .chips button,button.chip{padding:2px 9px;border-radius:12px;font-size:12px}
   .ttags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
-  .ttag{font-size:11px;padding:1px 7px;border-radius:10px;background:rgba(74,163,255,.15);color:#9cc8ff}
+  .ttag{font-size:12px;padding:1px 7px;border-radius:10px;background:rgba(74,163,255,.15);color:#9cc8ff}
   .memo{font-size:12px;margin-top:4px;color:#d6dae3}
   #riskInfo{color:var(--text)}
   .orow button.pick{padding:3px 5px;margin-left:-2px}
@@ -114,13 +119,13 @@
   #quizBar .qsure.on{background:#f5c542;border-color:#f5c542;color:#000}
   #quizBar .qw{padding:3px 8px;font-size:12px}
   #quizBar .qw.on{border-color:#f5c542;background:rgba(245,197,66,.15)}
-  #quizBar #qHead{font-size:11px;flex-basis:100%}
+  #quizBar #qHead{font-size:12px;flex-basis:100%}
   @media (min-width:1100px){ #quizBar #qHead{flex-basis:auto} }
   #quizPane{position:absolute;left:0;right:0;bottom:0;z-index:20;display:none;background:#0f1218}
-  #htfBox{position:absolute;top:6px;left:8px;width:250px;height:150px;z-index:10;pointer-events:none;display:none;
+  #htfBox{position:absolute;bottom:34px;left:8px;width:250px;height:150px;z-index:10;pointer-events:none;display:none;
     background:rgba(15,18,24,.9);border:1px solid var(--line);border-radius:8px;overflow:hidden}
-  #htfBox .cap{position:absolute;top:3px;left:8px;font-size:11px;color:var(--muted);z-index:4}
-  #htfSel{pointer-events:auto;font-size:11px;padding:1px 2px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:4px;min-height:0;width:auto}
+  #htfBox .cap{position:absolute;top:3px;left:8px;font-size:12px;color:var(--muted);z-index:4}
+  #htfSel{pointer-events:auto;font-size:12px;padding:1px 2px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:4px;min-height:0;width:auto}
   #htfChart{position:absolute;inset:0}
   .rv tr.click{cursor:pointer} .rv tr.click:hover td{background:var(--panel2)}
   .trade .top .jump{cursor:pointer;text-decoration:underline dotted}
@@ -130,9 +135,9 @@
   .sig:last-child{border-bottom:0}
   .trade{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px;background:var(--panel2)}
   .trade .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
-  .tag{font-size:11px;padding:2px 7px;border-radius:10px;font-weight:700}
+  .tag{font-size:12px;padding:2px 7px;border-radius:10px;font-weight:700}
   .tag.buy{background:rgba(38,166,154,.2);color:var(--up)} .tag.sell{background:rgba(239,83,80,.2);color:var(--down)}
-  .auto{font-size:11px;color:var(--mid);margin-left:4px}
+  .auto{font-size:12px;color:var(--mid);margin-left:4px}
   .grade{font-size:12px;font-weight:700}
   .g-good{color:var(--good)} .g-mid{color:var(--mid)} .g-bad{color:var(--bad)}
   .trade ul{margin:4px 0 0;padding-left:16px;font-size:12px;line-height:1.55}
@@ -214,9 +219,9 @@
       <span class="sep"></span>
       <label class="small">시작</label>
       <input type="date" id="startDate">
-      <button id="btnRandom" title="랜덤 시점">🎲<span class="lt"> 랜덤</span></button>
+      <button id="btnRandom" title="랜덤 시점">랜덤</button>
       <button id="btnStart" class="primary">새 연습<span class="lt"> 시작</span></button>
-      <button id="btnBlind" title="블라인드 — 날짜와 가격대를 숨기고 연습">🙈<span class="lt"> 블라인드</span></button>
+      <button id="btnBlind" title="블라인드 — 날짜와 가격대를 숨기고 연습">블라인드</button>
       <span class="sep"></span>
       <button id="btnNext" title="→ 또는 Space">▶ 다음 봉</button>
       <button id="btnNext6">⏩ +6봉</button>
@@ -235,18 +240,18 @@
         <option value="both">RSI + MACD</option>
       </select>
       <span class="sep"></span>
-      <button id="btnHTF" title="상위 봉 흐름을 작은 차트로 보기">🔭<span class="lt"> 상위봉</span></button>
+      <button id="btnHTF" title="상위 봉 흐름을 작은 차트로 보기">상위봉</button>
       <span class="sep"></span>
-      <button id="btnHLine" title="차트를 한 번 탭해서 수평선(지지·저항) 긋기">─ 수평</button>
-      <button id="btnTLine" title="차트의 두 점을 탭해서 추세선 긋기">╱ 추세</button>
-      <button id="btnFib" title="파동의 시작·끝 두 점을 탭해서 피보나치 되돌림 긋기">𝑓 피보</button>
-      <button id="btnAlert" title="차트를 탭한 가격에 닿으면 자동재생을 멈추고 알림">🔔 알림</button>
-      <button id="btnUndoLine" title="마지막으로 그은 선 지우기">🧹<span class="lt"> 지우기</span></button>
+      <button id="btnHLine" title="차트를 한 번 탭해서 수평선(지지·저항) 긋기">수평선</button>
+      <button id="btnTLine" title="차트의 두 점을 탭해서 추세선 긋기">추세선</button>
+      <button id="btnFib" title="파동의 시작·끝 두 점을 탭해서 피보나치 되돌림 긋기">피보</button>
+      <button id="btnAlert" title="차트를 탭한 가격에 닿으면 자동재생을 멈추고 알림">알림</button>
+      <button id="btnUndoLine" title="마지막으로 그은 선 지우기">지우기</button>
       <span class="sep"></span>
-      <button id="btnReport">📊 리포트</button>
-      <button id="btnReview">🔍 복기</button>
-      <button id="btnHistory" title="내 기록">📈 <span class="lt">내 </span>기록</button>
-      <button id="btnQuiz" title="다음 봉이 오를지 내릴지 빠르게 맞히는 감각 훈련">🎯<span class="lt"> 퀴즈</span></button>
+      <button id="btnReport">리포트</button>
+      <button id="btnReview">복기</button>
+      <button id="btnHistory" title="내 기록"><span class="lt">내 </span>기록</button>
+      <button id="btnQuiz" title="다음 봉이 오를지 내릴지 빠르게 맞히는 감각 훈련">퀴즈</button>
     </div>
     <div id="legend"></div>
     <div class="charts">
@@ -262,6 +267,31 @@
   </main>
 
   <aside>
+    <div class="card" id="acctCard">
+      <!-- 접힌 상태: 한 줄 요약 / 탭하면 상세(계좌 · 적립금) 펼침 -->
+      <div id="acctHead" class="acct-head" role="button" tabindex="0" aria-expanded="false">
+        <span class="acct-t">계좌</span>
+        <span id="acctSum" class="acct-sum"></span>
+        <span class="chev">▾</span>
+      </div>
+      <div id="acctBody" style="display:none;margin-top:10px">
+        <div class="big" id="totalRet">0.00%</div>
+        <div class="kv" id="acctKv" style="margin-top:8px"></div>
+        <div id="vaultBox" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line, #2a2e39)">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
+            <b>💰 적립금 (현금화)</b><span><b id="vaultAmt">0</b> USDT</span>
+          </div>
+          <div class="orow" style="flex-wrap:wrap">
+            <input id="vaultIn" class="wide" type="number" step="any" inputmode="decimal" placeholder="금액 (USDT)">
+            <button id="vOut">현금화</button><button id="vBack">재투자</button>
+          </div>
+          <div class="orow" style="flex-wrap:wrap;font-size:12px">
+            <button data-v="p50">수익의 50%</button><button data-v="c25">현금의 25%</button><button data-v="c50">현금의 50%</button><button data-v="all">적립금 전액</button>
+          </div>
+          <div id="vaultInfo" class="muted" style="font-size:12px"></div>
+        </div>
+      </div>
+    </div>
     <div class="card">
       <h3 style="display:flex;justify-content:space-between;align-items:center">주문
         <span class="seg" id="modeBtns"><button data-m="spot" class="on">현물</button><button data-m="fut">선물</button></span></h3>
@@ -324,33 +354,7 @@
         <button class="close" id="btnClose">청산 (X)</button>
       </div>
       <div id="pending"></div>
-      <div class="hint" id="orderHint"></div>
-    </div>
-
-    <div class="card" id="acctCard">
-      <!-- 접힌 상태: 한 줄 요약 / 탭하면 상세(계좌 · 적립금) 펼침 -->
-      <div id="acctHead" class="acct-head" role="button" tabindex="0" aria-expanded="false">
-        <span class="acct-t">계좌</span>
-        <span id="acctSum" class="acct-sum"></span>
-        <span class="chev">▾</span>
-      </div>
-      <div id="acctBody" style="display:none;margin-top:10px">
-        <div class="big" id="totalRet">0.00%</div>
-        <div class="kv" id="acctKv" style="margin-top:8px"></div>
-        <div id="vaultBox" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line, #2a2e39)">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
-            <b>💰 적립금 (현금화)</b><span><b id="vaultAmt">0</b> USDT</span>
-          </div>
-          <div class="orow" style="flex-wrap:wrap">
-            <input id="vaultIn" class="wide" type="number" step="any" inputmode="decimal" placeholder="금액 (USDT)">
-            <button id="vOut">현금화</button><button id="vBack">재투자</button>
-          </div>
-          <div class="orow" style="flex-wrap:wrap;font-size:12px">
-            <button data-v="p50">수익의 50%</button><button data-v="c25">현금의 25%</button><button data-v="c50">현금의 50%</button><button data-v="all">적립금 전액</button>
-          </div>
-          <div id="vaultInfo" class="muted" style="font-size:12px"></div>
-        </div>
-      </div>
+      <details id="helpBox"><summary>도움말 · 단축키</summary><div class="hint" id="orderHint"></div></details>
     </div>
 
     <div class="card">
@@ -1783,6 +1787,11 @@ function makeFold(name, key) {
 }
 makeFold('acct', 'coinTrainer.acctOpen.v1');
 makeFold('trades', 'coinTrainer.tradesOpen.v1');
+// 주문 도움말: 처음에는 펼쳐 두고, 접거나 펼친 상태를 기억
+{ const K_HELP = 'coinTrainer.helpOpen.v1', hb = $('helpBox'), v = store.get(K_HELP);
+  hb.open = v == null ? true : !!v; hb.addEventListener('toggle', () => store.set(K_HELP, hb.open)); }
+// 상위 봉 작은 차트를 메인 차트 안 왼쪽 아래(거래량 영역)로 — 캔들을 덜 가리게
+$('mainChart').appendChild($('htfBox'));
 $('vOut').onclick = () => vaultMove(parseFloat($('vaultIn').value), 'out');
 $('vBack').onclick = () => vaultMove(parseFloat($('vaultIn').value), 'in');
 document.querySelectorAll('#vaultBox [data-v]').forEach(b => b.onclick = () => {
@@ -1829,7 +1838,7 @@ function renderTrades() {
       <span class="grade ${e.g}">${e.label} (${e.score >= 0 ? '+' : ''}${e.score})</span></div>
       <div class="muted" style="font-size:12px">체결가 ${fmtPx(t.price)} · ${fmtQ(t.qty)} ${coin}${res}${holdSec(t) != null ? ` · 보유 ${fmtDur(holdSec(t))}` : ''}${t.risk ? ` · 리스크 ${t.risk.pct}%` : ''}</div>
       ${t.tags && t.tags.length ? `<div class="ttags">${t.tags.map(g => `<span class="ttag">#${g}</span>`).join('')}</div>` : ''}
-      ${!isEntryType(t.type) && t.ptags && t.ptags.length ? `<div class="ttags"><span class="muted" style="font-size:11px">진입 근거</span>${t.ptags.map(g => `<span class="ttag">#${g}</span>`).join('')}</div>` : ''}
+      ${!isEntryType(t.type) && t.ptags && t.ptags.length ? `<div class="ttags"><span class="muted" style="font-size:12px">진입 근거</span>${t.ptags.map(g => `<span class="ttag">#${g}</span>`).join('')}</div>` : ''}
       ${t.memo ? `<div class="memo">📝 ${esc(t.memo)}</div>` : ''}
       <ul>${e.pts.map(p => `<li class="${p.s > 0 ? 'p' : p.s < 0 ? 'n' : 'z'}">${p.txt}</li>`).join('')}</ul>
       ${h.html ? `<div class="hind">${h.html}</div>` : ''}</div>`;
@@ -2176,7 +2185,7 @@ function quizBarHtml() {
     <div id="qWrong" class="qrow" style="display:none"></div>`;
 }
 // 과거 장면 덮개와 작은 상위봉 차트를 퀴즈 막대 바로 아래로
-function quizPlace() { const h = quizOn ? $('quizBar').offsetHeight : 0; $('quizPane').style.top = h + 'px'; $('htfBox').style.top = (h + 6) + 'px'; }
+function quizPlace() { const h = quizOn ? $('quizBar').offsetHeight : 0; $('quizPane').style.top = h + 'px'; }
 function toggleQuiz() { quizOn ? quizEnd() : quizStart(); }
 function setQSure(v) { qSure = v; const b = $('qSure'); if (b) b.classList.toggle('on', v); }
 function quizStart() {
@@ -2745,7 +2754,7 @@ function saveNow() {
   // 저장 공간이 꽉 차서 저장에 실패하면 알림 (1분에 한 번만)
   if (!ok && Date.now() - saveFailAt > 60000) {
     saveFailAt = Date.now();
-    toast('⚠ 저장 공간이 부족해 진행 상황을 저장하지 못했습니다. 📈 내 기록에서 💾 백업을 저장해 두세요.');
+    toast('⚠ 저장 공간이 부족해 진행 상황을 저장하지 못했습니다. 기록 화면에서 💾 백업을 저장해 두세요.');
   }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
