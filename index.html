@@ -751,10 +751,14 @@ function htfFull() {
   while (from > 0 && from < cur && hKeyOf(C[from].time) === hKeyOf(C[from - 1].time)) from++;
   hb = []; for (let i = from; i <= cur; i++) htfAdd(i);
   sHC.setData(hb.map(hBar)); sHMA.setData(hb.map((_, j) => hMA(j)));
-  htfC.timeScale().setVisibleLogicalRange({ from: hb.length - 45, to: hb.length + 1 });
+  htfFit();
   const sel = $('htfSel');
   sel.innerHTML = htfOpts().map(([v, n]) => `<option value="${v}"${v === s ? ' selected' : ''}>${n}봉</option>`).join('');
 }
+// 최근 상위 봉 45개만 보이게 맞춤. 숨겨 있던 작은 차트를 켜는 순간에는 차트가 폭을 아직 0으로 알고 있어
+// 봉 간격이 최소로 굳고 봉 수백 개가 오른쪽에 몰려 보였음 → 칸 크기가 정해지거나 바뀔 때마다 다시 맞춤
+function htfFit() { if (hb.length) htfC.timeScale().setVisibleLogicalRange({ from: hb.length - 45, to: hb.length + 1 }); }
+new ResizeObserver(() => requestAnimationFrame(htfFit)).observe($('htfChart'));
 $('htfSel').onchange = e => { const v = e.target.value; htfPick[tf] = v === 'M' ? 'M' : +v; htfFull(); savePrefs(); };
 function htfPush(i) {
   if (!showHTF || !hb.length) return;
