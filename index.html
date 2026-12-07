@@ -99,6 +99,7 @@
     background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.45)}
   .toolbar .menu.open{display:flex}
   .toolbar .menu button{text-align:left;padding:10px 12px;font-size:14px}
+  .toolbar .menu #status{display:block;min-width:240px;max-width:300px;padding:4px 8px 8px;margin-bottom:2px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.5;white-space:normal}
   #btnMore.dot::after{content:'●';color:var(--accent);margin-left:4px;font-size:10px;vertical-align:middle}
   /* 퀴즈 설정 줄 접기 */
   #quizBar.cfgoff .qcfg{display:none}
@@ -174,9 +175,9 @@
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000c;color:#fff;padding:8px 14px;border-radius:8px;display:none;z-index:20;max-width:92vw;text-align:center}
   /* ── 터치 기기(아이패드 등) ── */
   button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-  header{padding-top:max(10px, env(safe-area-inset-top))}
-  /* 홈 화면 앱: 상태 막대(시간·배터리)가 화면 위에 겹쳐 그려짐 → 아이패드 가로 화면처럼 안전 영역 값이 0으로 오는 경우에도 그만큼 비워 둠 */
-  html.standalone header{padding-top:max(46px, calc(env(safe-area-inset-top) + 10px))}
+  /* 앱 제목 줄은 없앰. 홈 화면 앱은 상태 막대(시간·배터리)와 그 아래 흐림 효과가 화면 위에 겹치므로 그만큼 비워 둠 */
+  body{padding-top:calc(env(safe-area-inset-top) * 1.8)}
+  html.standalone body{padding-top:max(44px, calc(env(safe-area-inset-top) + 20px))}
   @media (pointer:coarse){
     button{min-height:40px}
     input,select{font-size:16px;min-height:40px}   /* iOS 입력창 자동 확대 방지 */
@@ -207,10 +208,7 @@
 </style>
 </head>
 <body>
-<header>
-  <h1 id="title">BTC/USDT 4시간봉 매매 연습</h1>
-  <span id="status">데이터 불러오는 중…</span>
-</header>
+<h1 id="title" hidden>BTC/USDT 4시간봉 매매 연습</h1>
 
 <div class="layout">
   <main>
@@ -268,6 +266,7 @@
       <!-- 자주 쓰지 않는 화면은 메뉴 하나로 묶어 도구 막대를 줄임 (가로 화면에서 차트를 크게) -->
       <span class="more"><button id="btnMore" aria-haspopup="true" aria-expanded="false" title="리포트·복기·기록·퀴즈·챌린지">메뉴 ▾</button>
         <span id="moreMenu" class="menu" role="menu">
+          <span id="status">데이터 불러오는 중…</span>
           <button id="btnReport">📊 리포트</button>
           <button id="btnReview">🔍 복기</button>
           <button id="btnHistory" title="내 기록">📈 내 기록</button>
@@ -3275,6 +3274,9 @@ $('btnChal').onclick = showChallenge;
   document.addEventListener('pointerdown', e => { if (!e.target.closest('.more')) set(false); }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') set(false); }); }
 $('btnLive').onclick = toggleLive;
+// 데이터 정보는 메뉴 안으로 옮김 → 불러오는 중·경고·오프라인 안내는 잠깐 띄워서 보여 줌
+new MutationObserver(() => { const t = $('status').textContent; if (/불러오|확인 중|⚠|📴/.test(t)) toast(t); })
+  .observe($('status'), { childList: true, characterData: true, subtree: true });
 document.querySelectorAll('#riskBtns button').forEach(b => b.onclick = () => {
   riskPct = +b.dataset.k; savePrefs(); updateRiskInfo();
   if (riskPct) toast(`리스크 ${riskPct}%: 손절되면 총자산의 약 ${riskPct}%만 잃도록 진입 수량을 자동으로 정합니다 (비율 버튼은 청산·매도에만 적용).`);
@@ -3509,7 +3511,7 @@ function showUpdateBar() {
   b.onclick = () => { try { stopAuto(); saveNow(); } catch (e) {} location.reload(); };
   document.body.appendChild(b);
 }
-$('appVer').textContent = '· v31' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
+$('appVer').textContent = '· v32' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // 새 버전 알림: 새 서비스 워커가 설치되어 이 화면을 넘겨받으면 아래에 알림 → 탭하면 저장 후 새로고침
   const hadCtl = !!navigator.serviceWorker.controller;
