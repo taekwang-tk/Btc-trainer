@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<script>if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)document.documentElement.classList.add('standalone')</script>
+<script>if(navigator.standalone||matchMedia('(display-mode: standalone)').matches||matchMedia('(display-mode: fullscreen)').matches)document.documentElement.classList.add('standalone')</script>
 <meta name="apple-mobile-web-app-title" content="노트">
 <meta name="theme-color" content="#0f1218">
 <link rel="manifest" href="manifest.webmanifest">
@@ -176,7 +176,7 @@
   button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   header{padding-top:max(10px, env(safe-area-inset-top))}
   /* 홈 화면 앱: 상태 막대(시간·배터리)가 화면 위에 겹쳐 그려짐 → 아이패드 가로 화면처럼 안전 영역 값이 0으로 오는 경우에도 그만큼 비워 둠 */
-  html.standalone header{padding-top:max(28px, env(safe-area-inset-top))}
+  html.standalone header{padding-top:max(46px, calc(env(safe-area-inset-top) + 10px))}
   @media (pointer:coarse){
     button{min-height:40px}
     input,select{font-size:16px;min-height:40px}   /* iOS 입력창 자동 확대 방지 */
@@ -380,7 +380,7 @@
         <button class="close" id="btnClose">청산 (X)</button>
       </div>
       <div id="pending"></div>
-      <details id="helpBox"><summary>도움말 · 단축키</summary><div class="hint" id="orderHint"></div></details>
+      <details id="helpBox"><summary>도움말 · 단축키 <span id="appVer" style="font-size:11px;opacity:.7"></span></summary><div class="hint" id="orderHint"></div></details>
     </div>
 
     <div class="card">
@@ -3509,6 +3509,7 @@ function showUpdateBar() {
   b.onclick = () => { try { stopAuto(); saveNow(); } catch (e) {} location.reload(); };
   document.body.appendChild(b);
 }
+$('appVer').textContent = '· v31' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // 새 버전 알림: 새 서비스 워커가 설치되어 이 화면을 넘겨받으면 아래에 알림 → 탭하면 저장 후 새로고침
   const hadCtl = !!navigator.serviceWorker.controller;
