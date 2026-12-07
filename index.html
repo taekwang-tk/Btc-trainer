@@ -6,6 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)document.documentElement.classList.add('standalone')</script>
 <meta name="apple-mobile-web-app-title" content="노트">
 <meta name="theme-color" content="#0f1218">
 <link rel="manifest" href="manifest.webmanifest">
@@ -174,6 +175,8 @@
   /* ── 터치 기기(아이패드 등) ── */
   button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   header{padding-top:max(10px, env(safe-area-inset-top))}
+  /* 홈 화면 앱: 상태 막대(시간·배터리)가 화면 위에 겹쳐 그려짐 → 아이패드 가로 화면처럼 안전 영역 값이 0으로 오는 경우에도 그만큼 비워 둠 */
+  html.standalone header{padding-top:max(28px, env(safe-area-inset-top))}
   @media (pointer:coarse){
     button{min-height:40px}
     input,select{font-size:16px;min-height:40px}   /* iOS 입력창 자동 확대 방지 */
