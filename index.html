@@ -980,7 +980,7 @@ function newGame(idx) {
   trades = []; orders = []; gameId = Date.now(); gameRecorded = false; reviewMarks = [];
   clearLines(); clearAlerts();
   $('lev').disabled = false;
-  $('startDate').value = fmtReal(C[cur].time).slice(0, 10);
+  $('startDate').value = blind ? '' : fmtReal(C[cur].time).slice(0, 10);   // 블라인드 중에는 실제 날짜를 넣지 않음
   setTitle(); setStatus();
   renderAll();
   toast(liveOn ? `🔴 실시간 연습 시작 — ${coin} 지금 가격 ${fmtPx(C[cur].close)}로 매매합니다.` : `${fmtT(C[cur].time)} 부터 연습 시작! 남은 구간 ${remainText()}`);
@@ -3130,7 +3130,7 @@ function restoreGame(s) {
   $('slPct').value = s.sl || ''; $('tpPct').value = s.tp || '';
   $('trPct').value = s.tr || ''; $('tp1Pct').value = s.tp1 || ''; if (s.be === false) $('beChk').checked = false;
   setRatio(s.ratio || 1); setStopDir(['up', 'down'].includes(s.stopDir) ? s.stopDir : 'auto'); setOrderType(s.orderType || 'market');
-  $('startDate').value = fmtReal(C[startIdx].time).slice(0, 10);
+  $('startDate').value = blind ? '' : fmtReal(C[startIdx].time).slice(0, 10);
   selTags = new Set((s.tags || []).filter(g => TAGS.includes(g))); $('memo').value = s.memo || ''; renderTagBtns();
   setTitle(); setStatus();
   renderAll();
@@ -3358,6 +3358,9 @@ function setStatus() {
       + (cc.offline ? ' · 📴 오프라인 — 저장된 데이터로 실행' : cc.stored ? ' · 💾 기기 저장' : '');
   $('btnBlind').classList.toggle('on', blind);
   $('startDate').disabled = blind; $('btnStart').disabled = blind;
+  // 블라인드 중에는 시작 날짜 칸을 숨김 (흐리게 잠가 두어도 실제 날짜가 읽혔음)
+  $('startDate').style.display = $('startDate').previousElementSibling.style.display = blind ? 'none' : '';
+  if (blind) $('startDate').value = '';
   $('btnLive').classList.toggle('on', liveOn);
   if (liveOn && C[cur]) $('status').textContent = liveStatusText();
 }
