@@ -3358,7 +3358,9 @@ $('mSell').onclick = () => act(mode === 'fut' ? 'short' : 'sell');
 $('mClose').onclick = () => act('close');
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !C.length) return;
-  const k = e.key.toLowerCase();
+  if (e.metaKey || e.ctrlKey || e.altKey) return;   // ⌘R 같은 시스템 단축키는 그대로 둠
+  // 글자 키는 자판 자리(e.code)로 판단 → 키보드가 한글 상태여도(B가 'ㅠ'로 들어와도) 동작
+  const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : /^Digit\d$/.test(e.code) ? e.code.slice(5) : e.key.toLowerCase();
   // 창(리포트 등)이 열려 있으면 뒤의 연습은 건드리지 않음
   if ($('modal').style.display === 'flex' && k !== 'escape') return;
   // 퀴즈 중: ↑ 오른다 / ↓ 내린다 (Shift+화살표 = 확신) / Enter·Space 다음 / Esc 끝내기 (과거 장면을 보는 중에는 매매 단축키도 막음)
@@ -3371,7 +3373,13 @@ document.addEventListener('keydown', e => {
   }
   if (k === 'b') act(mode === 'fut' ? 'long' : 'buy');
   else if (k === 's') act(mode === 'fut' ? 'short' : 'sell');
+  else if (k === 'arrowright' && e.shiftKey) { e.preventDefault(); $('btnNext6').click(); }   // +1시간/+1일 등 여러 봉
   else if (k === 'arrowright' || k === ' ') { e.preventDefault(); step(1); }
+  else if (k === '1' || k === '2' || k === '3') setRatio({ 1: 0.25, 2: 0.5, 3: 1 }[k]);
+  else if (k === 'h') $('btnHLine').click();
+  else if (k === 't') $('btnTLine').click();
+  else if (k === 'f') $('btnFib').click();
+  else if (k === 'z') $('btnUndoLine').click();
   else if (k === 'a') toggleAuto();
   else if (k === 'x' && mode === 'fut') act('close');
   else if (k === 'escape') { closeModal(); if (drawMode) { setDrawMode(null); toast('그리기를 취소했습니다.'); } }
@@ -3405,8 +3413,8 @@ function setMode(m) {
   $('mClose').style.display = fut ? '' : 'none';
   $('fee').value = fut ? 0.05 : 0.1;   // 바이낸스 기준 테이커 수수료 (선물 0.05%, 현물 0.1%)
   $('orderHint').innerHTML = (fut
-    ? '진입: 가용 증거금의 선택 비율 × 레버리지 / 반대 방향 버튼 또는 청산(X): 보유 포지션의 선택 비율만큼 정리 · 캔들 고가/저가가 청산가에 닿으면 강제 청산 · 단축키 B 롱, S 숏, X 청산'
-    : '매수: 보유 현금의 선택 비율 / 매도: 보유 코인의 선택 비율 · 단축키 B, S, →, Space, A')
+    ? '진입: 가용 증거금의 선택 비율 × 레버리지 / 반대 방향 버튼 또는 청산(X): 보유 포지션의 선택 비율만큼 정리 · 캔들 고가/저가가 청산가에 닿으면 강제 청산 · 단축키 B 롱, S 숏, X 청산, →/Space 다음 봉, Shift+→ 여러 봉, A 자동, 1·2·3 수량 25·50·100%, H 수평선, T 추세선, F 피보, Z 선 지우기 (한글 자판 상태에서도 동작)'
+    : '매수: 보유 현금의 선택 비율 / 매도: 보유 코인의 선택 비율 · 단축키 B 매수, S 매도, →/Space 다음 봉, Shift+→ 여러 봉, A 자동, 1·2·3 수량 25·50·100%, H 수평선, T 추세선, F 피보, Z 선 지우기 (한글 자판 상태에서도 동작)')
     + '<br>차트의 손절·익절·주문 선(↕ 표시)은 위아래로 끌어서 옮길 수 있습니다. · 차트를 두 손가락으로 탭하면 다음 봉, 세 손가락으로 탭하면 자동 진행 켜기/끄기.<br>손절·익절: 진입가(평단) 기준 %. 칸을 채우고 진입하면 자동으로 걸리고, 가격이 닿는 봉에서 전량 정리됩니다. · 지정가: 다음 봉부터 가격이 닿으면 체결됩니다. · 조건부: 감시가를 돌파하면 주문가에 지정가로(비우면 시장가) 주문합니다. 자동은 현재가 기준으로 방향을 정하고, 상승돌파·하락돌파를 직접 고르면 가격이 이미 너머에 있을 때 반대편으로 갔다가 다시 넘어와야 발동합니다.';
   updateBtnLabels();
   setTitle();
@@ -3545,7 +3553,7 @@ function showUpdateBar() {
     toast(b ? `💾 백업한 지 ${Math.floor((now - b) / day)}일 지났어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`
             : `💾 아직 백업한 적이 없어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`, 6000);
   }, 5000); }
-$('appVer').textContent = '· v32' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
+$('appVer').textContent = '· v33' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // 새 버전 알림: 새 서비스 워커가 설치되어 이 화면을 넘겨받으면 아래에 알림 → 탭하면 저장 후 새로고침
   const hadCtl = !!navigator.serviceWorker.controller;
