@@ -106,7 +106,8 @@
   /* 실시간 모드: 시간이 실제로 흐르므로 봉 넘기기·시점 고르기·퀴즈 버튼을 숨김 */
   body.live #btnRandom, body.live #btnStart, body.live #startDate, body.live #btnBlind, body.live #btnNext, body.live #btnNext6,
   body.live #btnAuto, body.live #speed, body.live #btnQuiz, body.live #mNext, body.live #mJump, body.live #mAuto, body.live label.small{display:none!important}
-  #btnLive.on{background:#ef5350;border-color:#ef5350;color:#fff}
+  #btnLive.on{background:#ef5350;border-color:#ef5350;color:#fff;font-variant-numeric:tabular-nums;min-width:84px}
+  #btnLive.on.warn{background:var(--mid);border-color:var(--mid);color:#000}
   /* 키보드로 조작할 때 지금 선택된 버튼·칸 표시 */
   button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,[role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .chips{display:flex;flex-wrap:wrap;gap:4px}
@@ -479,7 +480,7 @@ const fmtQ = v => fmtN(v, v >= 1000 ? 2 : v >= 1 ? 4 : 6);
 const fmtP = v => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
 const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 2200); }
+function toast(msg, ms = 2200) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms); }
 
 // ───────────── 저장 (이 기기의 브라우저에만 저장) ─────────────
 const store = {
@@ -3068,15 +3069,33 @@ function liveTick(b) {
   trailUpdate(); logEq();
   liveSeen = { hi: c.high, lo: c.low, px: c.close };
 }
+function liveCountdown() {
+  const left = Math.max(0, Math.round((C[cur].time - KST + TF.sec) - Date.now() / 1000));
+  const hh = Math.floor(left / 3600), mm = Math.floor(left % 3600 / 60), ss = left % 60;
+  return `${hh ? hh + ':' : ''}${hh ? pad(mm) : mm}:${pad(ss)}`;
+}
+const liveLost = () => liveFail >= 2 || (liveOkAt && Date.now() - liveOkAt > 20000);
 function liveStatusText() {
   const left = Math.max(0, Math.round((C[cur].time - KST + TF.sec) - Date.now() / 1000));
   const hh = Math.floor(left / 3600), mm = Math.floor(left % 3600 / 60), ss = left % 60;
   const cd = `${hh ? hh + ':' : ''}${hh ? pad(mm) : mm}:${pad(ss)}`;
   const t = liveOkAt ? new Date(liveOkAt) : null, at = t ? `${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}` : '-';
-  if (liveFail >= 2 || (liveOkAt && Date.now() - liveOkAt > 20000)) return `⚠ 실시간 연결이 끊겼습니다 — 다시 시도 중 (마지막 갱신 ${at})`;
+  if (liveLost()) return `⚠ 실시간 연결이 끊겼습니다 — 다시 시도 중 (마지막 갱신 ${at})`;
   return `🔴 실시간 · Binance ${coin}USDT ${TF.name}봉 · 이 봉 마감까지 ${cd} · 갱신 ${at}`;
 }
-function liveStatus() { if (liveOn && C[cur]) $('status').textContent = liveStatusText(); }
+// 실시간 안내는 메뉴 안에 있으므로, 이 봉 마감까지 남은 시간은 실시간 버튼에 바로 보여 줌
+let liveWasLost = false;
+function liveStatus() {
+  const b = $('btnLive');
+  if (!liveOn || !C[cur]) { b.textContent = '실시간'; b.classList.remove('warn'); liveWasLost = false; return; }
+  $('status').textContent = liveStatusText();
+  const lost = !!liveLost();
+  b.textContent = lost ? '⚠ 끊김' : `🔴 ${liveCountdown()}`;
+  b.classList.toggle('warn', lost);
+  if (lost && !liveWasLost) toast('⚠ 실시간 연결이 끊겼습니다 — 다시 시도 중');
+  else if (!lost && liveWasLost) toast('🔴 실시간 연결이 다시 됐습니다');
+  liveWasLost = lost;
+}
 // 앱을 내렸다가 다시 열면 바로 새로 받아 그 사이 지나간 봉을 처리
 document.addEventListener('visibilitychange', () => {
   if (!liveOn) return;
@@ -3275,8 +3294,15 @@ $('btnChal').onclick = showChallenge;
   document.addEventListener('keydown', e => { if (e.key === 'Escape') set(false); }); }
 $('btnLive').onclick = toggleLive;
 // 데이터 정보는 메뉴 안으로 옮김 → 불러오는 중·경고·오프라인 안내는 잠깐 띄워서 보여 줌
-new MutationObserver(() => { const t = $('status').textContent; if (/불러오|확인 중|⚠|📴/.test(t)) toast(t); })
-  .observe($('status'), { childList: true, characterData: true, subtree: true });
+{ let lastWarn = '';
+  new MutationObserver(() => {
+    const t = $('status').textContent;
+    if (liveOn) return;                                   // 실시간 안내는 실시간 버튼이 보여 줌
+    if (/불러오는 중/.test(t)) { toast(t); return; }        // 처음 받을 때 진행률
+    const w = /⚠|📴/.test(t) ? t.replace(/\s*\(.*$/, '') : '';
+    if (w && w !== lastWarn) toast(t);                    // 같은 경고는 한 번만
+    lastWarn = w;
+  }).observe($('status'), { childList: true, characterData: true, subtree: true }); }
 document.querySelectorAll('#riskBtns button').forEach(b => b.onclick = () => {
   riskPct = +b.dataset.k; savePrefs(); updateRiskInfo();
   if (riskPct) toast(`리스크 ${riskPct}%: 손절되면 총자산의 약 ${riskPct}%만 잃도록 진입 수량을 자동으로 정합니다 (비율 버튼은 청산·매도에만 적용).`);
@@ -3366,7 +3392,7 @@ function setStatus() {
   // 블라인드 중에는 시작 날짜 칸을 숨김 (흐리게 잠가 두어도 실제 날짜가 읽혔음)
   $('startDate').style.display = $('startDate').previousElementSibling.style.display = blind ? 'none' : '';
   if (blind) $('startDate').value = '';
-  $('btnLive').classList.toggle('on', liveOn);
+  $('btnLive').classList.toggle('on', liveOn); liveStatus();
   if (liveOn && C[cur]) $('status').textContent = liveStatusText();
 }
 function setMode(m) {
@@ -3511,6 +3537,14 @@ function showUpdateBar() {
   b.onclick = () => { try { stopAuto(); saveNow(); } catch (e) {} location.reload(); };
   document.body.appendChild(b);
 }
+// 백업한 지 14일이 넘었으면(또는 기록은 있는데 백업한 적이 없으면) 앱을 켤 때 알려 줌 — 3일에 한 번까지만
+{ const K_NAG = 'coinTrainer.backupNag.v1', day = 86400000, now = Date.now(), b = store.get(K_BAK), H = store.get(K_HIST) || [];
+  const due = b ? now - b >= 14 * day : H.length >= 3;
+  if (due && now - (store.get(K_NAG) || 0) >= 3 * day) setTimeout(() => {
+    store.set(K_NAG, Date.now());
+    toast(b ? `💾 백업한 지 ${Math.floor((now - b) / day)}일 지났어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`
+            : `💾 아직 백업한 적이 없어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`, 6000);
+  }, 5000); }
 $('appVer').textContent = '· v32' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // 새 버전 알림: 새 서비스 워커가 설치되어 이 화면을 넘겨받으면 아래에 알림 → 탭하면 저장 후 새로고침
