@@ -1022,8 +1022,8 @@ function coachToast(ev) {
 }
 function coachMarkers() {
   if (!coachOn()) return [];
-  const now = C[cur].time;
-  return acct.coach.log.filter(l => l.t <= now).map(l => l.k === 'e'
+  // 봉 주기를 바꿨으면 기록된 시각이 들어 있는 새 주기의 봉에 표시
+  return acct.coach.log.map(l => ({ ...l, k2: idxBefore(l.t + 1) })).filter(l => l.k2 >= 0 && l.k2 <= cur).map(l => ({ ...l, t: C[l.k2].time })).map(l => l.k === 'e'
     ? { time: l.t, position: l.side > 0 ? 'belowBar' : 'aboveBar', color: '#c792ea', shape: l.side > 0 ? 'arrowUp' : 'arrowDown', text: `🤖${cName(l.side)}` }
     : { time: l.t, position: l.side > 0 ? 'aboveBar' : 'belowBar', color: '#c792ea', shape: 'circle', text: `🤖${mode === 'fut' ? '청산' : '매도'} ${fmtP(l.pct)}` });
 }
@@ -3377,14 +3377,14 @@ async function switchTF(nt) {
   //    (미래를 미리 보지 않도록 — 그 사이 손절·익절·주문·청산은 평소처럼 처리됨)
   const rem = ((closeT(cur) - KST) % T2.sec + T2.sec) % T2.sec, need = rem ? Math.round((T2.sec - rem) / TF.sec) : 0;
   if (need > 0) {
-    if (cur + need > C.length - 1) { back(); return toast('남은 데이터가 부족해 봉 주기를 바꿀 수 없습니다.'); }
+    if (cur + need > C.length - 1) { back(); return toast('남은 데이터가 부족해 봉 주기를 바꿀 수 없습니다.', 5000); }
     if (!confirm(`지금 ${T2.name}봉이 아직 진행 중입니다.\n${TF.name}봉 ${need}개(${fmtDur(need * TF.sec)})를 먼저 진행해 ${T2.name}봉이 끝나는 시점에서 바꿀까요?\n(그 사이 손절·익절·대기 주문은 평소처럼 처리됩니다)`)) return back();
   }
   switching = true;
   try {
     // 새 데이터를 먼저 받아 두고 (실패하면 아무것도 바꾸지 않음)
     const d = await getData(coin, nt);
-    if (!d.real || !cache[`${coin}-${tf}`].real) { if (!d.real) delete cache[`${coin}-${nt}`]; back(); return toast('거래소 데이터를 불러오지 못해 봉 주기를 바꿀 수 없습니다.'); }
+    if (!d.real || !cache[`${coin}-${tf}`].real) { if (!d.real) delete cache[`${coin}-${nt}`]; back(); return toast('거래소 데이터를 불러오지 못해 봉 주기를 바꿀 수 없습니다.', 5000); }
     // 데이터를 받는 동안 봉이 진행됐을 수 있으니 다시 계산
     const rem2 = ((closeT(cur) - KST) % T2.sec + T2.sec) % T2.sec, need2 = rem2 ? Math.round((T2.sec - rem2) / TF.sec) : 0;
     for (let k = 0; k < need2; k++) { if (cur >= C.length - 1) break; step(1); }
@@ -3394,7 +3394,8 @@ async function switchTF(nt) {
     while (lo <= hi) { const m = (lo + hi) >> 1; if (D[m].time < tc) { ni = m; lo = m + 1; } else hi = m - 1; }
     if (ni < HISTORY || D[ni].time + T2.sec !== tc) {
       back();
-      return toast(ni < HISTORY ? `${T2.name}봉 데이터는 ${fmtT(D[0].time).slice(0, 10)}부터만 있어 이 시점에서는 바꿀 수 없습니다.` : '이 시점의 새 주기 봉을 찾지 못했습니다. 한 봉 진행한 뒤 다시 시도하세요.');
+      // 블라인드 중에는 실제 날짜를 알려 주지 않음
+      return toast(ni < HISTORY ? `${T2.name}봉 데이터는 ${blind ? '이 시점보다 나중' : fmtT(D[0].time).slice(0, 10)}부터만 있어 이 시점에서는 ${T2.name}봉으로 바꿀 수 없습니다. (${T2.name}봉은 보관 기간이 짧아 오래된 시점에서는 바꿀 수 없어요)` : '이 시점의 새 주기 봉을 찾지 못했습니다. 한 봉 진행한 뒤 다시 시도하세요.', 6000);
     }
     // 2) 지금 주기 기준 값들을 시각으로 바꿔 둠
     const oldSec = TF.sec;
@@ -3742,7 +3743,7 @@ function showUpdateBar() {
     toast(b ? `💾 백업한 지 ${Math.floor((now - b) / day)}일 지났어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`
             : `💾 아직 백업한 적이 없어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`, 6000);
   }, 5000); }
-$('appVer').textContent = '· v34' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
+$('appVer').textContent = '· v35' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // 새 버전 알림: 새 서비스 워커가 설치되어 이 화면을 넘겨받으면 아래에 알림 → 탭하면 저장 후 새로고침
   const hadCtl = !!navigator.serviceWorker.controller;
