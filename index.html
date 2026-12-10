@@ -162,6 +162,7 @@
   .muted{color:var(--muted)}
   #modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:10}
   #modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;width:min(680px,94vw);max-height:86vh;overflow:auto}
+  #modal .box:has(#cBt){width:min(940px,96vw)}   /* 코치 창은 표가 넓어서 더 넓게 */
   #modal h2{margin-top:0}
   #modal ul{line-height:1.7}
   .reveal{margin-top:12px;padding:10px 12px;border:1px solid var(--mid);border-radius:8px;background:rgba(245,197,66,.08);line-height:1.6}
@@ -973,7 +974,7 @@ function buildC() {
 // ───────────── 🤖 코치: 공개된 규칙대로 따로 매매하는 가상 계좌 (내 계좌와 별개) ─────────────
 // 이미 마감된 봉만 보고 판단합니다(미래를 미리 보지 않음). 규칙대로 해도 손실이 날 수 있습니다.
 // 전략은 널리 알려진 방식 4가지 — 어느 것이 이 코인·봉에서 잘 맞았는지는 '과거 성적 비교'로 직접 확인
-let coachCfg = { on: false, st: 'pull', sl: 2, tp: 4, rsi: 45, ps: {} };
+let coachCfg = { on: false, st: 'pull', sl: 2, tp: 4, rsi: 45, ps: {}, cost: 'taker' };
 const COACH0 = 10000;
 // 코치 전용 지표 (200봉·5봉 평균, 2봉 RSI) — 데이터가 바뀌면 다시 계산
 let CI = null;
@@ -1176,7 +1177,8 @@ function coachBar(c, i, key, cfg, cost) {
     else if (p.tp && (L ? b.high >= p.tp : b.low <= p.tp)) { px = L ? Math.max(b.open, p.tp) : Math.min(b.open, p.tp); why = `익절 — 목표 +${p.tpPct}% 도달`; }
     else { const w = S.exit(i, p); if (w) { px = S.exitPx ? S.exitPx(i, p) : b.close; why = w; } }
     if (px == null) return null;
-    c.cash *= (1 + p.side * (px / p.entry - 1)) * (1 - cost);
+    const gross = c.cash * (1 + p.side * (px / p.entry - 1));
+    c.fees = (c.fees || 0) + gross * cost; c.cash = gross * (1 - cost);
     c.pos = null;
     return { k: 'x', t: b.time, px, side: p.side, why, pct: (c.cash / p.cash0 - 1) * 100 };   // 같은 봉에서 바로 다시 들어가지 않음
   }
@@ -1187,21 +1189,24 @@ function coachBar(c, i, key, cfg, cost) {
   // 전략이 손절·익절 가격을 직접 정하면(엘리엇: 2파 저점·3파 목표) 그 값을 씀 — % 칸에 숫자를 넣으면 그쪽이 우선
   if (s.slPx && !sl && s.side * (px - s.slPx) > 0) { c.pos.sl = s.slPx; c.pos.slPct = +(Math.abs(s.slPx / px - 1) * 100).toFixed(2); }
   if (s.tpPx && !tp && s.side * (s.tpPx - px) > 0) { c.pos.tp = s.tpPx; c.pos.tpPct = +(Math.abs(s.tpPx / px - 1) * 100).toFixed(2); }
-  c.cash *= 1 - cost;
+  c.fees = (c.fees || 0) + c.cash * cost; c.cash *= 1 - cost;
   return { k: 'e', t: b.time, px, side: s.side, why: s.why, st: key };
 }
 function coachStep(i) {
   const c = coachOn() ? acct.coach : null; if (!c || !C[i] || C[i].time <= c.lastT || i < 1) return null;
   c.lastT = C[i].time;
-  const ev = coachBar(c, i, coachCfg.st in COACH_ST ? coachCfg.st : 'pull', coachCfg, feeRate() + slipRate());
+  const ev = coachBar(c, i, coachCfg.st in COACH_ST ? coachCfg.st : 'pull', coachCfg, coachCost());
   if (ev) c.log.push(ev);
   return ev;
 }
-// 과거 성적: 지금까지 본 봉(최근 최대 3000봉)에 각 전략을 똑같이 적용해 봄
-function coachBacktest(key, cfg) {
-  const to = cur - (liveOn ? 1 : 0), from = Math.max(210, to - 3000);
-  if (to - from < 100) return null;
-  const c = { cash: COACH0, pos: null }, cost = feeRate() + slipRate(), xs = [];
+// 코치 비용: 시장가(주문 칸의 수수료+슬리피지) 또는 지정가(바이낸스 메이커 0.02%, 슬리피지 없음)
+const MAKER_FEE = 0.0002;
+const coachCost = () => coachCfg.cost === 'maker' ? MAKER_FEE : feeRate() + slipRate();
+const costTxt = () => coachCfg.cost === 'maker' ? '지정가 — 수수료 0.02%, 슬리피지 0'
+  : `시장가 — 주문 칸 수수료 ${+$('fee').value || 0}% + 슬리피지 ${+$('slip').value || 0}%`;
+// 과거 성적: 봉 구간 [from, to]에 전략을 새 계좌로 적용해 봄 (지금 봉까지만 사용 — 미래 봉은 안 씀)
+function coachBacktest(key, cfg, from, to, cost) {
+  const c = { cash: COACH0, pos: null, fees: 0 }, xs = [];
   let peak = COACH0, mdd = 0;
   for (let i = from; i <= to; i++) {
     const ev = coachBar(c, i, key, cfg, cost); if (ev && ev.k === 'x') xs.push(ev.pct);
@@ -1211,7 +1216,24 @@ function coachBacktest(key, cfg) {
   const sw = w.reduce((a, v) => a + v, 0), sl = -l.reduce((a, v) => a + v, 0);
   return { from, to, n: xs.length, wr: xs.length ? w.length / xs.length * 100 : null, ret: (eqOfC(c, C[to].close) / COACH0 - 1) * 100, mdd,
     avgW: w.length ? sw / w.length : 0, avgL: l.length ? -sl / l.length : 0, pf: sl > 0 ? sw / sl : (sw > 0 ? Infinity : null),
-    bh: (C[to].close / C[from].close - 1) * 100 };
+    fees: c.fees, bh: (C[to].close / C[from].close - 1) * 100 };
+}
+// 지금까지 본 봉(최대 12만 봉 ≈ 15분봉 3.4년, 1시간봉은 전부)을 앞 70%(선택 기간)·뒤 30%(검증 기간)로 나눠 각각 계산
+// 앞에서 좋았던 전략이 처음 보는 뒤 구간에서도 통했는지를 봐야 "운"과 "실력"을 가를 수 있음
+const BT_MAX = 120000;
+function btRange() {
+  const to = cur - (liveOn ? 1 : 0), from = Math.max(210, to - BT_MAX);
+  if (to - from < 300) return null;
+  return { from, mid: from + Math.round((to - from) * 0.7), to };
+}
+const btCache = new Map();
+function coachSplit(key, cfg, R, cost) {
+  const ck = [coin, tf, mode, R.from, R.to, cost, key, cfg.sl, cfg.tp, cfg.rsi].join('|');
+  if (btCache.has(ck)) return btCache.get(ck);
+  const res = { a: coachBacktest(key, cfg, R.from, R.mid, cost), b: coachBacktest(key, cfg, R.mid + 1, R.to, cost) };
+  if (btCache.size > 60) btCache.clear();
+  btCache.set(ck, res);
+  return res;
 }
 const stCfg = key => key === coachCfg.st ? coachCfg : { ...coachCfg, ...{ sl: COACH_ST[key].sl, tp: COACH_ST[key].tp }, ...(coachCfg.ps[key] || {}) };
 function coachToast(ev) {
@@ -1228,30 +1250,42 @@ function coachMarkers() {
 function coachStats() {
   const c = acct.coach, xs = c ? c.log.filter(l => l.k === 'x') : [];
   const w = xs.filter(l => l.pct > 0).length;
-  return { n: xs.length, w, wr: xs.length ? w / xs.length * 100 : null, ret: c ? coachRet() : 0 };
+  return { n: xs.length, w, wr: xs.length ? w / xs.length * 100 : null, ret: c ? coachRet() : 0, fees: c ? c.fees || 0 : 0 };
+}
+// 코치 창의 손절·익절·RSI 칸 값을 설정에 저장 (칸이 없거나 범위를 벗어나면 그대로)
+function coachKeep() {
+  const n = (id, lo, hi, d) => { const e = $(id); if (!e) return d; const v = +e.value; return e.value !== '' && v >= lo && v <= hi ? v : d; };
+  coachCfg.sl = n('cSl', 0, 50, coachCfg.sl); coachCfg.tp = n('cTp', 0, 100, coachCfg.tp); coachCfg.rsi = n('cRsi', 10, 50, coachCfg.rsi);
+  coachCfg.ps[coachCfg.st] = { sl: coachCfg.sl, tp: coachCfg.tp };
+  savePrefs();
 }
 function showCoach() {
   stopAuto();
   const c = coachOn() ? acct.coach : null, st = coachStats(), me = gameStats().ret, p = c && c.pos, S = curSt();
   const rows = c ? c.log.slice().reverse().map(l => `<tr class="click" data-t="${l.t}"><td>${fmtT(l.t)}</td><td><span class="tag ${l.k === 'e' ? (l.side > 0 ? 'buy' : 'sell') : 'close'}">${l.k === 'e' ? cName(l.side) : mode === 'fut' ? '청산' : '매도'}</span></td><td>${fmtPx(l.px)}</td><td style="text-align:left;white-space:normal">${l.why}${l.k === 'x' ? ` → <b class="${cls(l.pct)}">${fmtP(l.pct)}</b>` : ''}</td></tr>`).join('') : '';
-  // 전략별 과거 성적 (지금까지 본 봉 기준)
-  const bt = Object.keys(COACH_ST).map(k => ({ k, r: coachBacktest(k, stCfg(k)) }));
-  const best = bt.filter(x => x.r && x.r.n >= 3).sort((a, b) => b.r.ret - a.r.ret)[0];
-  const r0 = bt.find(x => x.r) && bt.find(x => x.r).r;
-  const btRows = bt.map(({ k, r }) => r ? `<tr${best && best.k === k ? ' style="background:rgba(74,163,255,.1)"' : ''}><td style="text-align:left">${COACH_ST[k].name}${best && best.k === k ? ' 👑' : ''}</td><td>${r.n}</td><td>${r.wr == null ? '-' : r.wr.toFixed(0) + '%'}</td><td><b class="${cls(r.ret)}">${fmtP(r.ret)}</b></td><td class="neg">${fmtP(r.mdd)}</td><td><span class="pos">${fmtP(r.avgW)}</span> / <span class="neg">${fmtP(r.avgL)}</span></td><td>${r.pf == null ? '-' : r.pf === Infinity ? '∞' : r.pf.toFixed(2)}</td><td><button data-st="${k}" style="padding:2px 8px"${k === coachCfg.st ? ' class="primary"' : ''}>${k === coachCfg.st ? '사용 중' : '이걸로'}</button></td></tr>` : '').join('');
+  const R = btRange(), tok = ++coachTok;
   $('modalBox').innerHTML = `<h2>🤖 코치</h2>
     <p>코치는 고른 전략의 규칙만 보고 <b>따로 만든 가상 계좌(${fmtN(COACH0, 0)} USDT, 매번 전액·레버리지 1배)</b>로 사고팝니다. 내 계좌에는 영향을 주지 않습니다.
       차트의 <span style="color:#c792ea">보라색 🤖(진입)·%(청산)</span> 표시와 이유를 보면서 따라 해 보세요.</p>
-    <h3 style="margin-bottom:4px">전략별 과거 성적 <span class="muted" style="font-size:12px;font-weight:400">${r0 ? `${fmtT(C[r0.from].time).slice(0, blind ? 99 : 10)} ~ 지금, ${r0.to - r0.from}봉(지금 봉까지만 사용 — 미래 봉은 안 씀) · 같은 기간 단순 보유 ${fmtP(r0.bh)}` : ''}</span></h3>
-    ${btRows ? `<div style="overflow-x:auto"><table class="htable"><thead><tr><th style="text-align:left">전략</th><th>매매</th><th>승률</th><th>수익률</th><th>최대 낙폭</th><th>평균 이익/손실</th><th>손익비(PF)</th><th></th></tr></thead><tbody>${btRows}</tbody></table></div>
-      <p class="muted" style="font-size:12px">· 승률만 보지 마세요 — 승률이 높아도 한 번 크게 잃으면 마이너스가 됩니다. <b>PF(번 돈 ÷ 잃은 돈)가 1보다 커야</b> 남는 전략입니다.<br>
-      · 지난 구간에서 잘 맞았다고 앞으로도 잘 맞는다는 보장은 없습니다. 같은 전략도 코인·봉 주기·시기에 따라 결과가 크게 달라집니다(봉 주기를 바꿔 비교해 보세요).</p>`
-      : '<p class="muted">과거 성적을 계산할 봉이 부족합니다(200봉 평균이 필요).</p>'}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0">
+      <label>코치 주문 방식 <select id="cCost"><option value="taker"${coachCfg.cost !== 'maker' ? ' selected' : ''}>시장가 (주문 칸 수수료+슬리피지)</option><option value="maker"${coachCfg.cost === 'maker' ? ' selected' : ''}>지정가 (수수료 0.02%, 슬리피지 0)</option></select></label>
+      <button id="cRec">⭐ 추천 설정 (1시간봉 분석 결과)</button>
+    </div>
+    <details style="font-size:13px;margin-bottom:6px"><summary class="muted">추천 설정은 어떻게 나왔나요?</summary>
+      <div class="chartbox" style="line-height:1.7">BTCUSDT 실제 데이터(2019~2026년 11월)로 9가지 전략 × 손절·익절 조합을 모두 돌려 보고,
+        <b>2019~2023년(선택 기간)</b>에서 고른 설정이 <b>처음 보는 2024~2026년(검증 기간)</b>에서도 통했는지 확인했습니다.<br>
+        · <b>1시간봉 · 선물 · 볼린저 밴드 복귀 · 손절 3% · 익절 1% · 지정가 수수료</b> — 선택 기간 승률 71%, +46%, 최대 낙폭 −24%, PF 1.16 / 검증 기간 승률 74%, +30%, 최대 낙폭 −13%, PF 1.28.
+        손절 0·2·5%, 익절 2%로 바꿔도 검증 기간 PF 1.12~1.49로 비슷해 "우연히 맞은 숫자"일 가능성이 낮았습니다(손절 1%는 나빴음).<br>
+        · 같은 설정도 <b>시장가(수수료 0.05%+슬리피지)</b>로 하면 PF 약 0.75로 손실 — 잦은 매매에서는 수수료가 승패를 가릅니다.<br>
+        · 15분봉은 어떤 전략·조합도 검증 기간을 통과하지 못했습니다. 같은 기간 단순 보유는 선택 +1008%, 검증 +40%였습니다.<br>
+        <span class="muted">과거 결과일 뿐 앞으로를 보장하지 않습니다. 연습용 참고 자료입니다.</span></div></details>
+    <h3 style="margin-bottom:4px">전략별 과거 성적 <span class="muted" style="font-size:12px;font-weight:400">${R ? `선택 기간 ${fmtT(C[R.from].time).slice(0, blind ? 99 : 10)} ~ ${fmtT(C[R.mid].time).slice(0, blind ? 99 : 10)} · 검증 기간 ~ 지금 (${R.to - R.from}봉, 지금 봉까지만 사용)` : ''}</span></h3>
+    <div id="cBt">${R ? '<p class="muted">⏳ 전략별 성적 계산 중…</p>' : '<p class="muted">과거 성적을 계산할 봉이 부족합니다(500봉 이상 필요).</p>'}</div>
     <div class="chartbox" style="font-size:13px;line-height:1.7">
       <b>지금 전략: ${S.name}</b> <span class="muted">— ${S.src}</span><br>
       <b>진입</b> — ${S.rule(coachCfg.rsi)}<br>
       <b>청산</b> — ${S.exitTxt}<br>
-      <span class="muted">수수료·슬리피지는 주문 칸 설정을 그대로 씁니다.${mode === 'spot' ? ' 현물에서는 매수만 합니다(선물로 바꾸면 숏도 합니다).' : ''}</span>
+      <span class="muted">비용: ${costTxt()}${mode === 'spot' ? ' 현물에서는 매수만 합니다(선물로 바꾸면 숏도 합니다).' : ''}</span>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0">
       <label>손절 <input id="cSl" type="number" step="0.5" min="0" value="${coachCfg.sl}" style="width:64px">%</label>
@@ -1260,18 +1294,13 @@ function showCoach() {
       <button id="cApply">숫자 적용</button>
       <span class="muted" style="font-size:12px">0 = 안 씀 · 바꾼 숫자는 다음 진입부터 적용</span>
     </div>
-    ${c ? `<p>성적 비교 — 🤖 코치 <b class="${cls(st.ret)}">${fmtP(st.ret)}</b> (청산 ${st.n}회${st.wr != null ? ` · 승률 ${st.wr.toFixed(0)}%` : ''}) · 🙋 나 <b class="${cls(me)}">${fmtP(me)}</b>
+    ${c ? `<p>성적 비교 — 🤖 코치 <b class="${cls(st.ret)}">${fmtP(st.ret)}</b> (청산 ${st.n}회${st.wr != null ? ` · 승률 ${st.wr.toFixed(0)}%` : ''} · 수수료로 나간 돈 ${fmtN(st.fees, 0)} USDT) · 🙋 나 <b class="${cls(me)}">${fmtP(me)}</b>
       ${p ? `<br>코치 보유 중: <b>${cName(p.side)}</b> @ ${fmtPx(p.entry)}${p.sl ? ` · 손절 ${fmtPx(p.sl)}` : ''}${p.tp ? ` · 익절 ${fmtPx(p.tp)}` : ''} (${(COACH_ST[p.st] || S).name})` : ''}</p>
       ${rows ? `<div style="overflow-x:auto;max-height:34vh"><table class="htable"><thead><tr><th>시점</th><th>매매</th><th>가격</th><th style="text-align:left">이유 · 결과</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">아직 코치가 매매하지 않았습니다. 봉을 넘기면 규칙에 맞는 자리에서 사고팝니다.</p>'}` : '<p class="muted">코치를 켜면 지금 봉부터 고른 전략대로 매매를 시작합니다.</p>'}
     <p class="muted" style="font-size:12px">⚠ 연습용 예시 규칙입니다. 규칙대로 해도 손실이 날 수 있고, 실제 투자 조언이 아닙니다. 코치가 지는 매매도 그대로 보여 주니 "규칙을 지켜도 질 때가 있다"는 점까지 함께 보세요.</p>
     <div class="mbtns2"><button id="cToggle" class="${c ? '' : 'primary'}">${c ? '코치 끄기' : '🤖 코치 켜기'}</button><button class="primary" id="closeModal">닫기</button></div>`;
   $('modal').style.display = 'flex';
-  const keep = () => {
-    const n = (id, lo, hi, d) => { const e = $(id); if (!e) return d; const v = +e.value; return e.value !== '' && v >= lo && v <= hi ? v : d; };
-    coachCfg.sl = n('cSl', 0, 50, coachCfg.sl); coachCfg.tp = n('cTp', 0, 100, coachCfg.tp); coachCfg.rsi = n('cRsi', 10, 50, coachCfg.rsi);
-    coachCfg.ps[coachCfg.st] = { sl: coachCfg.sl, tp: coachCfg.tp };
-    savePrefs();
-  };
+  const keep = coachKeep;
   $('closeModal').onclick = () => { keep(); closeModal(); };
   $('cApply').onclick = () => { keep(); showCoach(); };
   $('cToggle').onclick = () => {
@@ -1280,16 +1309,60 @@ function showCoach() {
     else toast('코치를 껐습니다.');
     setMarkers(); updateUI(); saveNow(); showCoach();
   };
-  $('modalBox').querySelectorAll('button[data-st]').forEach(bn => bn.onclick = () => {
-    keep(); const k = bn.dataset.st; if (k === coachCfg.st) return;
+  $('cCost').onchange = () => { keep(); coachCfg.cost = $('cCost').value === 'maker' ? 'maker' : 'taker'; savePrefs(); showCoach(); };
+  $('cRec').onclick = async () => {
+    keep();
+    Object.assign(coachCfg, { st: 'bb', sl: 3, tp: 1, cost: 'maker' }); coachCfg.ps.bb = { sl: 3, tp: 1 }; savePrefs();
+    const need = [mode !== 'fut' && '선물', tf !== '1h' && '1시간봉'].filter(Boolean);
+    if (need.length && confirm(`추천 설정(볼린저 밴드 복귀 · 손절 3% · 익절 1% · 지정가)을 적용했습니다.\n분석은 선물 · 1시간봉 기준이었습니다. ${need.join('·')}으로 바꿀까요?`)) {
+      closeModal();
+      if (mode !== 'fut') document.querySelector('#modeBtns button[data-m="fut"]').click();
+      if (tf !== '1h') { $('tf').value = '1h'; await $('tf').onchange(); }
+      return;
+    }
+    toast('⭐ 추천 설정을 적용했습니다 (볼린저 밴드 복귀 · 손절 3% · 익절 1% · 지정가)');
+    showCoach();
+  };
+  $('modalBox').querySelectorAll('tr.click').forEach(tr => tr.onclick = () => {
+    const t = +tr.dataset.t, k = idxBefore(t + 1); if (k < 0) return;
+    closeModal(); main.timeScale().setVisibleLogicalRange({ from: k - 60 - R0, to: Math.min(cur, k + 30) + 5 - R0 }); jumped = true;
+  });
+  // 전략별 성적은 모달을 먼저 띄운 뒤 한 전략씩 나눠 계산(화면이 멈추지 않게) · 같은 조건이면 저장해 둔 결과 사용
+  if (R) {
+    const keys = Object.keys(COACH_ST), cost = coachCost(), res = [];
+    const step = () => {
+      if (tok !== coachTok || $('modal').style.display === 'none') return;
+      const k = keys[res.length]; res.push({ k, ...coachSplit(k, stCfg(k), R, cost) });
+      if (res.length < keys.length) return setTimeout(step, 0);
+      renderBt(res, R);
+    };
+    setTimeout(step, 30);
+  }
+}
+let coachTok = 0;
+function renderBt(res, R) {
+  const okR = r => r && r.pf != null && r.pf > 1;
+  const pass = res.filter(x => okR(x.a) && okR(x.b) && x.a.n >= 10 && x.b.n >= 5);
+  const best = pass.sort((p, q) => q.b.ret - p.b.ret)[0];
+  const pfT = r => r.pf == null ? '-' : r.pf === Infinity ? '∞' : r.pf.toFixed(2);
+  const rows = res.map(({ k, a, b }) => `<tr${best && best.k === k ? ' style="background:rgba(74,163,255,.1)"' : ''}><td style="text-align:left">${COACH_ST[k].name}${best && best.k === k ? ' 👑' : ''}</td>
+    <td>${a.n}</td><td><b class="${cls(a.ret)}">${fmtP(a.ret)}</b></td><td class="${okR(a) ? 'pos' : 'neg'}">${pfT(a)}</td>
+    <td style="border-left:1px solid var(--line)">${b.n}</td><td>${b.wr == null ? '-' : b.wr.toFixed(0) + '%'}</td><td><b class="${cls(b.ret)}">${fmtP(b.ret)}</b></td><td class="neg">${fmtP(b.mdd)}</td><td class="${okR(b) ? 'pos' : 'neg'}">${pfT(b)}</td>
+    <td>${fmtN(b.fees, 0)}<span class="muted"> (${(b.fees / COACH0 * 100).toFixed(0)}%)</span></td>
+    <td><button data-st="${k}" style="padding:2px 8px"${k === coachCfg.st ? ' class="primary"' : ''}>${k === coachCfg.st ? '사용 중' : '이걸로'}</button></td></tr>`).join('');
+  const r0 = res[0];
+  $('cBt').innerHTML = `<div style="overflow-x:auto"><table class="htable"><thead>
+    <tr><th></th><th colspan="3">선택 기간 (앞 70%)</th><th colspan="6" style="border-left:1px solid var(--line)">검증 기간 (뒤 30%)</th><th></th></tr>
+    <tr><th style="text-align:left">전략</th><th>매매</th><th>수익률</th><th>PF</th><th style="border-left:1px solid var(--line)">매매</th><th>승률</th><th>수익률</th><th>최대 낙폭</th><th>PF</th><th>수수료(USDT)</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="muted" style="font-size:12px">· 단순 보유: 선택 기간 ${fmtP(r0.a.bh)} · 검증 기간 ${fmtP(r0.b.bh)} · 비용 ${costTxt()}<br>
+    · 👑 = 두 기간 모두 <b>PF(번 돈 ÷ 잃은 돈) 1 초과</b>인 전략 중 검증 기간 수익률 1위. ${best ? '' : '<b>이번 조건에서는 두 기간 모두 남긴 전략이 없습니다</b> — 봉 주기·주문 방식을 바꿔 비교해 보세요. '}<br>
+    · 선택 기간에서만 좋고 검증 기간에서 무너지면 과거에 끼워 맞춘 것일 가능성이 큽니다. 수수료 칸은 검증 기간에 낸 수수료(시작금 대비 %)입니다.</p>`;
+  $('cBt').querySelectorAll('button[data-st]').forEach(bn => bn.onclick = () => {
+    coachKeep(); const k = bn.dataset.st; if (k === coachCfg.st) return;
     coachCfg.st = k; const d = coachCfg.ps[k] || { sl: COACH_ST[k].sl, tp: COACH_ST[k].tp };
     coachCfg.sl = d.sl; coachCfg.tp = d.tp; savePrefs();
     toast(`🤖 코치 전략: ${COACH_ST[k].name}${coachOn() && acct.coach.pos ? ' — 들고 있는 포지션은 원래 전략대로 정리합니다' : ''}`);
     showCoach();
-  });
-  $('modalBox').querySelectorAll('tr.click').forEach(tr => tr.onclick = () => {
-    const t = +tr.dataset.t, k = idxBefore(t + 1); if (k < 0) return;
-    closeModal(); main.timeScale().setVisibleLogicalRange({ from: k - 60 - R0, to: Math.min(cur, k + 30) + 5 - R0 }); jumped = true;
   });
 }
 
@@ -3973,7 +4046,7 @@ function showUpdateBar() {
     toast(b ? `💾 백업한 지 ${Math.floor((now - b) / day)}일 지났어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`
             : `💾 아직 백업한 적이 없어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`, 6000);
   }, 5000); }
-$('appVer').textContent = '· v39' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
+$('appVer').textContent = '· v40' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // 새 버전 알림: 새 서비스 워커가 설치되어 이 화면을 넘겨받으면 아래에 알림 → 탭하면 저장 후 새로고침
   const hadCtl = !!navigator.serviceWorker.controller;
