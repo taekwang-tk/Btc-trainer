@@ -427,7 +427,7 @@ const KST = 9 * 3600;          // 차트 시간을 한국시간으로 표시
 // 봉 주기별 설정: sec=봉 길이, look=사후평가 봉 수, lookTxt=그 기간, jump=빨리감기 봉 수,
 // k=변동성 배율(이격도·사후평가 기준을 주기에 맞게 조정), pages=불러올 1000봉 묶음 수
 const TFS = {
-  '15m': { name: '15분',  sec: 900,   look: 16, lookTxt: '4시간', jump: 4,  jumpTxt: '1시간', k: 0.35, pages: 105 },
+  '15m': { name: '15분',  sec: 900,   look: 16, lookTxt: '4시간', jump: 4,  jumpTxt: '1시간', k: 0.35, pages: 330 },   // 33만 봉 ≈ 9년(비트코인 상장 2017-08 이후 전부)
   '30m': { name: '30분',  sec: 1800,  look: 16, lookTxt: '8시간', jump: 2,  jumpTxt: '1시간', k: 0.5,  pages: 88 },
   '1h':  { name: '1시간', sec: 3600,  look: 24, lookTxt: '1일',   jump: 6,  jumpTxt: '6시간', k: 0.65, pages: 90 },
   '4h':  { name: '4시간', sec: 14400, look: 12, lookTxt: '2일',   jump: 6,  jumpTxt: '1일',   k: 1,    pages: 25 },
@@ -3762,13 +3762,16 @@ async function getData(c, t) {
       // 1) 기기에 저장된 데이터가 있으면 그것 + 새 봉만 받기
       const st = await idb.get(key);
       const stored = st && st.n > 500 ? unpackBars(st) : null;
-      let data = null, offline = false, added = 0, partial = false;
+      let data = null, offline = false, added = 0, partial = false, pg = T.pages;
+      // 보관 기간을 늘린 주기(15분봉 3년 → 9년)는 예전에 저장한 데이터가 짧으므로 한 번만 전부 새로 받음
+      const OLD_PG = { '15m': 105 }, short = stored && (st.pg || OLD_PG[t] || T.pages) < T.pages;
+      if (short) toast(`${T.name}봉 보관 기간이 늘어나 과거 데이터를 한 번 새로 받습니다 (1~2분 걸릴 수 있어요)`, 6000);
       // (지난번에 앞쪽 구간을 다 못 받았거나 너무 오래된 데이터면 전부 새로 받음)
-      if (stored && !st.partial && (Date.now() / 1000 + KST - stored[stored.length - 1].time) / T.sec <= 50000) {
+      if (stored && !short && !st.partial && (Date.now() / 1000 + KST - stored[stored.length - 1].time) / T.sec <= 50000) {
         const last = stored[stored.length - 1].time;
         $('status').textContent = `${c} ${T.name}봉 · 저장된 데이터 불러옴, 새 봉 확인 중…`;
         const nw = await fetchNewer(`${c}USDT`, t, last);
-        data = stored;
+        data = stored; pg = st.pg || OLD_PG[t] || T.pages;
         if (nw) {
           const fresh = nw.filter(b => b.time > last);
           added = fresh.length;
@@ -3795,7 +3798,7 @@ async function getData(c, t) {
       }
       if (data) {
         cache[key] = { data, real: true, stored: !!stored, offline };
-        if (added) idb.set(key, { ...packBars(data), partial });   // 기다리지 않고 저장
+        if (added) idb.set(key, { ...packBars(data), partial, pg });   // 기다리지 않고 저장
       } else cache[key] = { data: sampleData(T.sec), real: false };
     } finally { $('tf').disabled = $('coin').disabled = false; }
   }
@@ -3859,7 +3862,7 @@ function showUpdateBar() {
     toast(b ? `💾 백업한 지 ${Math.floor((now - b) / day)}일 지났어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`
             : `💾 아직 백업한 적이 없어요 — 메뉴 › 내 기록에서 백업 파일을 저장해 두세요`, 6000);
   }, 5000); }
-$('appVer').textContent = '· v36' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
+$('appVer').textContent = '· v37' + (document.documentElement.classList.contains('standalone') ? ' 앱' : '');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // 새 버전 알림: 새 서비스 워커가 설치되어 이 화면을 넘겨받으면 아래에 알림 → 탭하면 저장 후 새로고침
   const hadCtl = !!navigator.serviceWorker.controller;
