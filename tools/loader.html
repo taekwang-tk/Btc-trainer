@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="노트">
+<meta name="theme-color" content="#0f1218">
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<title>학습 노트</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1218;color:#e6e9ef;
+  font:16px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:20px}
+form{width:100%;max-width:340px;background:#171b23;border:1px solid #2a303c;border-radius:18px;padding:28px 22px}
+img{width:64px;height:64px;border-radius:14px;display:block;margin:0 auto 12px}
+h1{font-size:20px;text-align:center;margin:0 0 4px}
+p.sub{text-align:center;color:#8a93a5;font-size:14px;margin:0 0 20px}
+input[type=password]{width:100%;font:inherit;font-size:17px;padding:12px 14px;border-radius:11px;border:1px solid #2a303c;background:#0f1218;color:#e6e9ef}
+label{display:flex;gap:8px;align-items:center;font-size:14px;color:#8a93a5;margin:12px 2px}
+button{width:100%;font:inherit;font-weight:600;padding:12px;border:0;border-radius:11px;background:#4aa3ff;color:#000;cursor:pointer}
+button:disabled{opacity:.6}
+#err{color:#ef5350;font-size:14px;text-align:center;min-height:21px;margin:10px 0 0}
+</style>
+</head>
+<body>
+<form id="f" autocomplete="on">
+  <img src="icons/icon-180.png" alt="">
+  <h1>학습 노트</h1>
+  <p class="sub">암호를 입력하세요</p>
+  <input type="text" name="username" value="btc-trainer" autocomplete="username" hidden>
+  <input type="password" id="pw" autocomplete="current-password" placeholder="암호" required>
+  <label><input type="checkbox" id="rem" checked> 이 기기에서 암호 기억</label>
+  <button id="go">열기</button>
+  <p id="err"></p>
+</form>
+<script>
+const DATA=/*DATA*/;
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const tob64=u=>btoa(String.fromCharCode(...new Uint8Array(u)));
+async function deriveKey(pw){
+  const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt:b64(DATA.salt),iterations:DATA.it,hash:'SHA-256'},km,{name:'AES-GCM',length:256},true,['decrypt']);
+}
+async function openApp(key){
+  const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(DATA.iv)},key,b64(DATA.ct));
+  const html=new TextDecoder().decode(pt);
+  // 암호 화면을 다 읽은 뒤에 앱으로 바꿈 (먼저 바꾸면 암호 화면 스타일이 섞여 남음)
+  if(document.readyState!=='complete') await new Promise(r=>addEventListener('load',r,{once:true}));
+  await new Promise(r=>setTimeout(r,0));   // 페이지 읽기가 완전히 끝난 다음 차례에 바꿈 (바로 바꾸면 빈 화면이 될 수 있음)
+  document.open(); document.write(html); document.close();
+}
+(async()=>{
+  if(!window.crypto||!crypto.subtle){document.getElementById('err').textContent='https 주소로 열어야 합니다.';return;}
+  let saved=null; try{ saved=JSON.parse(localStorage.getItem('btc-key')||'null'); }catch(e){}
+  if(saved&&saved.salt===DATA.salt){
+    try{ const key=await crypto.subtle.importKey('raw',b64(saved.k),'AES-GCM',false,['decrypt']); await openApp(key); return; }
+    catch(e){ localStorage.removeItem('btc-key'); }
+  }
+  document.getElementById('pw').focus();
+})();
+document.getElementById('f').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const btn=document.getElementById('go'), err=document.getElementById('err');
+  btn.disabled=true; err.textContent='확인 중…';
+  try{
+    const key=await deriveKey(document.getElementById('pw').value);
+    const raw=await crypto.subtle.exportKey('raw',key);
+    await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(DATA.iv)},key,b64(DATA.ct));
+    if(document.getElementById('rem').checked) localStorage.setItem('btc-key',JSON.stringify({salt:DATA.salt,k:tob64(raw)}));
+    await openApp(key);
+  }catch(x){ err.textContent='암호가 올바르지 않습니다.'; btn.disabled=false; }
+});
+</script>
+</body>
+</html>
